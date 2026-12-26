@@ -30,12 +30,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-jobspy-bs4-requests-pypdf-fpdf2
+          key: ${{ runner.os }}-pip-jobspy-bs4-requests-fpdf2
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 python-jobspy pypdf fpdf2
+          pip install requests beautifulsoup4 python-jobspy fpdf2
 
       - name: Run pipeline
         env:
@@ -44,117 +44,10 @@ jobs:
           JOB_COUNTRY_INDEED: "India"
         run: python job_pipeline.py
 
-      - name: Build PDF from JSON output
-        run: |
-          python - <<'EOF'
-          import glob
-          import json
-          import os
-          import re
-          from datetime import datetime, timezone
-          from fpdf import FPDF
-
-          records = []
-          ledger_candidates = [
-              "job_pipeline_data/jobs_by_region_category/extracted_jobs_all.jsonl",
-              "jobs_by_region_category/extracted_jobs_all.jsonl",
-          ]
-          for path in ledger_candidates:
-              if os.path.isfile(path):
-                  with open(path, "r", encoding="utf-8") as fh:
-                      for line in fh:
-                          line = line.strip()
-                          if not line:
-                              continue
-                          try:
-                              records.append(json.loads(line))
-                          except json.JSONDecodeError:
-                              continue
-                  if records:
-                      break
-
-          if not records:
-              for path in sorted(glob.glob("**/job_*.json", recursive=True) + glob.glob("**/dup_*.json", recursive=True)):
-                  try:
-                      with open(path, "r", encoding="utf-8") as fh:
-                          payload = json.load(fh)
-                      if isinstance(payload, dict):
-                          records.append(payload)
-                  except Exception:
-                      continue
-
-          def clean(val, limit=0):
-              text = "" if val is None else str(val)
-              text = re.sub(r"<[^>]+>", " ", text)
-              text = re.sub(r"\s+", " ", text).strip()
-              if limit > 0 and len(text) > limit:
-                  text = text[: limit - 3].rstrip() + "..."
-              return text.encode("latin-1", "replace").decode("latin-1")
-
-          pdf = FPDF()
-          pdf.set_auto_page_break(auto=True, margin=14)
-          pdf.add_page()
-
-          pdf.set_font("helvetica", "B", 16)
-          pdf.cell(0, 10, "Automated Job Pipeline - Digest Report", new_x="LMARGIN", new_y="NEXT")
-
-          pdf.set_font("helvetica", size=9)
-          stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-          unique_count = sum(
-              1 for r in records if str(r.get("extraction_status", "")).upper() != "DUPLICATE_ARCHIVED"
-          )
-          dup_count = len(records) - unique_count
-          pdf.cell(
-              0,
-              6,
-              clean(f"Generated: {stamp} | Total: {len(records)} (Unique: {unique_count}, Duplicates: {dup_count})"),
-              new_x="LMARGIN",
-              new_y="NEXT",
-          )
-          pdf.ln(3)
-
-          if not records:
-              pdf.set_font("helvetica", size=10)
-              pdf.multi_cell(0, 6, "No JSON job records were found in the ledger or regional folders.")
-          else:
-              for idx, job in enumerate(records, start=1):
-                  title = clean(job.get("title") or job.get("role") or "Unknown Role", 140)
-                  company = clean(job.get("company_name") or job.get("company") or "Unknown Company", 100)
-                  source = clean(job.get("source") or "unknown", 40)
-                  status = clean(job.get("extraction_status") or "RECORDED", 40)
-                  country = clean(job.get("country") or "Unknown", 40)
-                  state = clean(job.get("state") or "General", 40)
-                  category = clean(job.get("job_category") or "Uncategorized", 60)
-                  location = clean(job.get("location") or "", 120)
-                  url = clean(job.get("url") or job.get("job_url") or "", 220)
-                  desc = clean(job.get("description") or "", 350)
-
-                  pdf.set_font("helvetica", "B", 10)
-                  pdf.multi_cell(0, 5.5, f"{idx}. {title} - {company}")
-
-                  pdf.set_font("helvetica", size=8.5)
-                  pdf.multi_cell(
-                      0,
-                      4.5,
-                      f"Source: {source} | Status: {status} | Region: {country}/{state} | Category: {category}",
-                  )
-                  if location:
-                      pdf.multi_cell(0, 4.5, f"Location: {location}")
-                  if url:
-                      pdf.multi_cell(0, 4.5, f"URL: {url}")
-                  if desc:
-                      pdf.multi_cell(0, 4.5, f"Summary: {desc}")
-                  pdf.ln(2.5)
-
-          out_path = "job_pipeline_report.pdf"
-          pdf.output(out_path)
-          print(f"[DONE] Wrote {out_path} ({os.path.getsize(out_path)} bytes, {len(records)} records)")
-          EOF
-
       - name: Verify generated PDF
         run: |
-          ls -lh job_pipeline_report.pdf
-          test -s job_pipeline_report.pdf
+          ls -la job_pipeline_report.pdf job_pipeline_data/ || true
+          find . -maxdepth 3 -name "*.pdf"
 
       - name: Upload extracted folders, ledger & PDF artifact
         uses: actions/upload-artifact@v4
@@ -204,3 +97,211 @@ jobs:
           done
 
           exit 1
+
+
+# name: Automated Job Pipeline
+
+# on:
+#   schedule:
+#     # 03:30 UTC = 09:00 AM IST
+#     - cron: "30 3 * * *"
+#   workflow_dispatch:
+
+# permissions:
+#   contents: write
+
+# concurrency:
+#   group: daily-job-pipeline-${{ github.ref }}
+#   cancel-in-progress: false
+
+# jobs:
+#   fetch-and-store:
+#     runs-on: ubuntu-latest
+#     timeout-minutes: 20
+#     steps:
+#       - name: Checkout repository
+#         uses: actions/checkout@v4
+
+#       - name: Set up Python
+#         uses: actions/setup-python@v5
+#         with:
+#           python-version: "3.11"
+
+#       - name: Cache pip packages
+#         uses: actions/cache@v4
+#         with:
+#           path: ~/.cache/pip
+#           key: ${{ runner.os }}-pip-jobspy-bs4-requests-pypdf-fpdf2
+
+#       - name: Install dependencies
+#         run: |
+#           python -m pip install --upgrade pip
+#           pip install requests beautifulsoup4 python-jobspy pypdf fpdf2
+
+#       - name: Run pipeline
+#         env:
+#           JOB_KEYWORDS: "AI Machine Learning Computer Vision Python Research"
+#           JOB_LOCATION: "India"
+#           JOB_COUNTRY_INDEED: "India"
+#         run: python job_pipeline.py
+
+#       - name: Build PDF from JSON output
+#         run: |
+#           python - <<'EOF'
+#           import glob
+#           import json
+#           import os
+#           import re
+#           from datetime import datetime, timezone
+#           from fpdf import FPDF
+
+#           records = []
+#           ledger_candidates = [
+#               "job_pipeline_data/jobs_by_region_category/extracted_jobs_all.jsonl",
+#               "jobs_by_region_category/extracted_jobs_all.jsonl",
+#           ]
+#           for path in ledger_candidates:
+#               if os.path.isfile(path):
+#                   with open(path, "r", encoding="utf-8") as fh:
+#                       for line in fh:
+#                           line = line.strip()
+#                           if not line:
+#                               continue
+#                           try:
+#                               records.append(json.loads(line))
+#                           except json.JSONDecodeError:
+#                               continue
+#                   if records:
+#                       break
+
+#           if not records:
+#               for path in sorted(glob.glob("**/job_*.json", recursive=True) + glob.glob("**/dup_*.json", recursive=True)):
+#                   try:
+#                       with open(path, "r", encoding="utf-8") as fh:
+#                           payload = json.load(fh)
+#                       if isinstance(payload, dict):
+#                           records.append(payload)
+#                   except Exception:
+#                       continue
+
+#           def clean(val, limit=0):
+#               text = "" if val is None else str(val)
+#               text = re.sub(r"<[^>]+>", " ", text)
+#               text = re.sub(r"\s+", " ", text).strip()
+#               if limit > 0 and len(text) > limit:
+#                   text = text[: limit - 3].rstrip() + "..."
+#               return text.encode("latin-1", "replace").decode("latin-1")
+
+#           pdf = FPDF()
+#           pdf.set_auto_page_break(auto=True, margin=14)
+#           pdf.add_page()
+
+#           pdf.set_font("helvetica", "B", 16)
+#           pdf.cell(0, 10, "Automated Job Pipeline - Digest Report", new_x="LMARGIN", new_y="NEXT")
+
+#           pdf.set_font("helvetica", size=9)
+#           stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+#           unique_count = sum(
+#               1 for r in records if str(r.get("extraction_status", "")).upper() != "DUPLICATE_ARCHIVED"
+#           )
+#           dup_count = len(records) - unique_count
+#           pdf.cell(
+#               0,
+#               6,
+#               clean(f"Generated: {stamp} | Total: {len(records)} (Unique: {unique_count}, Duplicates: {dup_count})"),
+#               new_x="LMARGIN",
+#               new_y="NEXT",
+#           )
+#           pdf.ln(3)
+
+#           if not records:
+#               pdf.set_font("helvetica", size=10)
+#               pdf.multi_cell(0, 6, "No JSON job records were found in the ledger or regional folders.")
+#           else:
+#               for idx, job in enumerate(records, start=1):
+#                   title = clean(job.get("title") or job.get("role") or "Unknown Role", 140)
+#                   company = clean(job.get("company_name") or job.get("company") or "Unknown Company", 100)
+#                   source = clean(job.get("source") or "unknown", 40)
+#                   status = clean(job.get("extraction_status") or "RECORDED", 40)
+#                   country = clean(job.get("country") or "Unknown", 40)
+#                   state = clean(job.get("state") or "General", 40)
+#                   category = clean(job.get("job_category") or "Uncategorized", 60)
+#                   location = clean(job.get("location") or "", 120)
+#                   url = clean(job.get("url") or job.get("job_url") or "", 220)
+#                   desc = clean(job.get("description") or "", 350)
+
+#                   pdf.set_font("helvetica", "B", 10)
+#                   pdf.multi_cell(0, 5.5, f"{idx}. {title} - {company}")
+
+#                   pdf.set_font("helvetica", size=8.5)
+#                   pdf.multi_cell(
+#                       0,
+#                       4.5,
+#                       f"Source: {source} | Status: {status} | Region: {country}/{state} | Category: {category}",
+#                   )
+#                   if location:
+#                       pdf.multi_cell(0, 4.5, f"Location: {location}")
+#                   if url:
+#                       pdf.multi_cell(0, 4.5, f"URL: {url}")
+#                   if desc:
+#                       pdf.multi_cell(0, 4.5, f"Summary: {desc}")
+#                   pdf.ln(2.5)
+
+#           out_path = "job_pipeline_report.pdf"
+#           pdf.output(out_path)
+#           print(f"[DONE] Wrote {out_path} ({os.path.getsize(out_path)} bytes, {len(records)} records)")
+#           EOF
+
+#       - name: Verify generated PDF
+#         run: |
+#           ls -lh job_pipeline_report.pdf
+#           test -s job_pipeline_report.pdf
+
+#       - name: Upload extracted folders, ledger & PDF artifact
+#         uses: actions/upload-artifact@v4
+#         with:
+#           name: job-pipeline-output-${{ github.run_number }}
+#           path: |
+#             job_pipeline_report.pdf
+#             jobs_by_region_category/
+#             job_pipeline_data/
+#           if-no-files-found: warn
+
+#       - name: Commit deduplication cache & ledger
+#         run: |
+#           set -euo pipefail
+
+#           git config user.name "github-actions[bot]"
+#           git config user.email "github-actions[bot]@users.noreply.github.com"
+
+#           BRANCH="${GITHUB_REF_NAME:-main}"
+#           git checkout -B "$BRANCH"
+
+#           for f in \
+#             "job_pipeline_data/seen_urls.json" \
+#             "job_pipeline_data/jobs_by_region_category/extracted_jobs_all.jsonl" \
+#             "jobs_by_region_category/extracted_jobs_all.jsonl"; do
+#             if [ -f "$f" ]; then
+#               echo "Staging $f"
+#               git add -f "$f"
+#             fi
+#           done
+
+#           if git diff --staged --quiet; then
+#             echo "No changes to commit."
+#             exit 0
+#           fi
+
+#           git commit -m "chore: automated job pipeline run #${{ github.run_number }}"
+
+#           for attempt in 1 2 3; do
+#             git pull --rebase --autostash origin "$BRANCH"
+#             if git push origin "HEAD:refs/heads/$BRANCH"; then
+#               echo "Pushed to $BRANCH."
+#               exit 0
+#             fi
+#             echo "Push attempt $attempt failed; retrying..."
+#             sleep 2
+#           done
+
+#           exit 1
