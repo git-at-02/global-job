@@ -2482,6 +2482,879 @@
 
 
 
+# import hashlib
+# import json
+# import os
+# import random
+# import re
+# import smtplib
+# import time
+# import urllib.parse
+# import xml.etree.ElementTree as ET
+# from datetime import datetime, timezone
+# from email.message import EmailMessage
+# from typing import Dict, List, Optional, Set, Tuple, Type, TypeVar
+
+# import requests
+# from fpdf import FPDF
+# from google import genai
+# from google.genai import types
+# from google.genai.errors import ClientError, ServerError
+# from pydantic import BaseModel, Field
+# from pypdf import PdfReader
+
+# try:
+#     from bs4 import BeautifulSoup
+# except ImportError:
+#     BeautifulSoup = None
+
+# try:
+#     from jobspy import scrape_jobs
+# except ImportError:
+#     scrape_jobs = None
+
+# T = TypeVar("T", bound=BaseModel)
+
+
+# def _env_secret(name: str) -> str:
+#     return (os.environ.get(name) or "").strip()
+
+
+# # --- 1. Workspace Paths & Environment ---
+# IN_COLAB = os.path.exists("/content") and os.path.exists("/content/drive")
+# PIPELINE_BASE_DIR = _env_secret("PIPELINE_BASE_DIR") or (
+#     "/content/drive/MyDrive/job_pipeline" if IN_COLAB else os.path.abspath("./job_pipeline_data")
+# )
+# CV_OUTPUT_DIR = _env_secret("CV_OUTPUT_DIR") or os.path.abspath("./output_cvs")
+# ORGANIZED_JOBS_ROOT = os.path.join(PIPELINE_BASE_DIR, "jobs_by_region_category")
+# EXTRACTED_LEDGER_NAME = "extracted_jobs_all.jsonl"
+# SEEN_URLS_PATH = os.path.join(PIPELINE_BASE_DIR, "seen_urls.json")
+# QUEUE_FILE_PATH = os.path.join(PIPELINE_BASE_DIR, "approval_queue.json")
+# NOTIFICATIONS_LOG_PATH = os.path.join(PIPELINE_BASE_DIR, "notifications_log.json")
+# DIGEST_PDF_PATH = _env_secret("DIGEST_PDF_PATH") or os.path.abspath("./job_pipeline_report.pdf")
+# PDF_NAME = "AJITESH MOY GHOSH - Resume.pdf"
+
+# os.makedirs(PIPELINE_BASE_DIR, exist_ok=True)
+# os.makedirs(ORGANIZED_JOBS_ROOT, exist_ok=True)
+# os.makedirs(CV_OUTPUT_DIR, exist_ok=True)
+
+# CV_CANDIDATES = [
+#     os.path.join(PIPELINE_BASE_DIR, "master_cv.txt"),
+#     os.path.abspath("./master_cv.txt"),
+#     os.path.join(PIPELINE_BASE_DIR, PDF_NAME),
+#     os.path.abspath(f"./{PDF_NAME}"),
+# ]
+
+# # --- 2. Permission Gates ---
+# INTERACTIVE_PERMISSIONS = False
+
+# STEP_FLAGS: Dict[str, bool] = {
+#     "load_master_cv": True,
+#     "load_seen_jobs": True,
+#     "fetch_linkedin_indeed_naukri": True,
+#     "fetch_timesjobs": True,
+#     "fetch_arbeitnow": True,
+#     "fetch_remotive": True,
+#     "fetch_remoteok": True,
+#     "fetch_himalayas": True,
+#     "fetch_rss_feeds": True,
+#     "fetch_ats_boards": False,
+#     "fetch_serpapi_jobs": False,
+#     "save_portal_search_links": True,
+#     "dedupe_jobs": True,
+#     "categorize_job_folders": True,
+#     "route_present_files": True,
+#     "score_jobs": True,
+#     "customize_cv_below_60": True,
+#     "rescore_customized_cv": True,
+#     "export_pdf": True,
+#     "export_jobs_pdf": True,
+#     "send_approval_email": False,
+#     "send_employer_email": False,
+#     "log_email_fallback": True,
+#     "save_queue": True,
+#     "save_seen_jobs": True,
+#     "sync_drive": False,
+# }
+
+
+# def ask_permission(action: str, details: str = "", flag_key: str = "") -> bool:
+#     print("\n" + "=" * 60)
+#     print(f"[PERMISSION REQUIRED] {action}")
+#     if details:
+#         print(details)
+#     print("=" * 60)
+
+#     if not INTERACTIVE_PERMISSIONS:
+#         allowed = bool(STEP_FLAGS.get(flag_key, False))
+#         print(f"[GATE] {flag_key or action} -> {'APPROVED' if allowed else 'SKIPPED'}")
+#         return allowed
+
+#     while True:
+#         try:
+#             choice = input("Proceed? [y = yes / n = skip / q = abort run]: ").strip().lower()
+#         except (KeyboardInterrupt, EOFError):
+#             print(f"\n[SKIPPED / STDIN CLOSED] {action}")
+#             return False
+#         if choice in ("y", "yes"):
+#             return True
+#         if choice in ("n", "no"):
+#             print(f"[SKIPPED] {action}")
+#             return False
+#         if choice in ("q", "quit", "exit"):
+#             print(f"[ABORTED BY USER] {action}")
+#             return False
+#         print("Please enter y, n, or q.")
+
+
+# # --- 3. Secrets (Environment / GitHub Secrets) ---
+# GEMINI_API_KEY = _env_secret("GEMINI_API_KEY")
+# GMAIL_SENDER = _env_secret("GMAIL_SENDER")
+# GMAIL_APP_PASSWORD = _env_secret("GMAIL_APP_PASSWORD").replace(" ", "")
+# APPROVAL_EMAIL = _env_secret("APPROVAL_EMAIL")
+# SERPAPI_KEY = _env_secret("SERPAPI_KEY")
+
+# client: Optional[genai.Client] = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+# if client is None:
+#     print("[WARN] GEMINI_API_KEY not set; Gemini scoring/tailoring will use deterministic fallback.")
+
+# SEARCH_KEYWORDS = _env_secret("JOB_KEYWORDS") or "AI Machine Learning Computer Vision Python Research"
+# SEARCH_LOCATION = _env_secret("JOB_LOCATION") or "India"
+# SEARCH_COUNTRY_INDEED = _env_secret("JOB_COUNTRY_INDEED") or "India"
+
+# SEARCH_TARGETS: List[Dict[str, str]] = [
+#     {"label": "India", "location": SEARCH_LOCATION, "country_indeed": SEARCH_COUNTRY_INDEED},
+#     {"label": "UAE", "location": "United Arab Emirates", "country_indeed": "United Arab Emirates"},
+#     {"label": "Saudi_Arabia", "location": "Saudi Arabia", "country_indeed": "Saudi Arabia"},
+#     {"label": "Qatar", "location": "Qatar", "country_indeed": "Qatar"},
+# ]
+
+# ATS_TARGETS: Dict[str, List[str]] = {
+#     "greenhouse": [],
+#     "lever": [],
+#     "ashby": [],
+# }
+
+# RSS_FEEDS: List[str] = []
+
+# FALLBACK_MASTER_CV = (
+#     "Ajitesh Moy Ghosh (AMG) - Assistant Professor, Computer Science & Engineering "
+#     "(Parul Institute of Technology). Research in 3D deep learning, volumetric attention "
+#     "networks, LUNA16/LDCT pulmonary nodule detection, Python, PyTorch, and DBMS_03010504PC05."
+# )
+
+
+# # --- 4. Geographic & Category Mappings ---
+# US_STATES: Dict[str, str] = {
+#     "al": "Alabama", "alabama": "Alabama", "ak": "Alaska", "alaska": "Alaska",
+#     "az": "Arizona", "arizona": "Arizona", "ar": "Arkansas", "arkansas": "Arkansas",
+#     "ca": "California", "california": "California", "co": "Colorado", "colorado": "Colorado",
+#     "ct": "Connecticut", "connecticut": "Connecticut", "de": "Delaware", "delaware": "Delaware",
+#     "fl": "Florida", "florida": "Florida", "ga": "Georgia", "georgia": "Georgia",
+#     "hi": "Hawaii", "hawaii": "Hawaii", "id": "Idaho", "idaho": "Idaho",
+#     "il": "Illinois", "illinois": "Illinois", "in": "Indiana", "indiana": "Indiana",
+#     "ia": "Iowa", "iowa": "Iowa", "ks": "Kansas", "kansas": "Kansas",
+#     "ky": "Kentucky", "kentucky": "Kentucky", "la": "Louisiana", "louisiana": "Louisiana",
+#     "me": "Maine", "maine": "Maine", "md": "Maryland", "maryland": "Maryland",
+#     "ma": "Massachusetts", "massachusetts": "Massachusetts", "mi": "Michigan", "michigan": "Michigan",
+#     "mn": "Minnesota", "minnesota": "Minnesota", "ms": "Mississippi", "mississippi": "Mississippi",
+#     "mo": "Missouri", "missouri": "Missouri", "mt": "Montana", "montana": "Montana",
+#     "ne": "Nebraska", "nebraska": "Nebraska", "nv": "Nevada", "nevada": "Nevada",
+#     "nh": "New_Hampshire", "new hampshire": "New_Hampshire", "nj": "New_Jersey", "new jersey": "New_Jersey",
+#     "nm": "New_Mexico", "new mexico": "New_Mexico", "ny": "New_York", "new york": "New_York",
+#     "nc": "North_Carolina", "north carolina": "North_Carolina", "nd": "North_Dakota", "north dakota": "North_Dakota",
+#     "oh": "Ohio", "ohio": "Ohio", "ok": "Oklahoma", "oklahoma": "Oklahoma",
+#     "or": "Oregon", "oregon": "Oregon", "pa": "Pennsylvania", "pennsylvania": "Pennsylvania",
+#     "ri": "Rhode_Island", "rhode island": "Rhode_Island", "sc": "South_Carolina", "south carolina": "South_Carolina",
+#     "sd": "South_Dakota", "south dakota": "South_Dakota", "tn": "Tennessee", "tennessee": "Tennessee",
+#     "tx": "Texas", "texas": "Texas", "ut": "Utah", "utah": "Utah",
+#     "vt": "Vermont", "vermont": "Vermont", "va": "Virginia", "virginia": "Virginia",
+#     "wa": "Washington", "washington": "Washington", "wv": "West_Virginia", "west virginia": "West_Virginia",
+#     "wi": "Wisconsin", "wisconsin": "Wisconsin", "wy": "Wyoming", "wyoming": "Wyoming",
+# }
+
+# COUNTRY_STATES: Dict[str, Dict[str, str]] = {
+#     "India": {
+#         "gujarat": "Gujarat", "ahmedabad": "Gujarat", "vadodara": "Gujarat",
+#         "maharashtra": "Maharashtra", "mumbai": "Maharashtra", "pune": "Maharashtra",
+#         "karnataka": "Karnataka", "bengaluru": "Karnataka", "bangalore": "Karnataka",
+#         "telangana": "Telangana", "hyderabad": "Telangana", "tamil nadu": "Tamil_Nadu",
+#         "chennai": "Tamil_Nadu", "delhi": "Delhi", "new delhi": "Delhi",
+#         "uttar pradesh": "Uttar_Pradesh", "noida": "Uttar_Pradesh",
+#         "west bengal": "West_Bengal", "kolkata": "West_Bengal",
+#     },
+#     "United_Arab_Emirates": {
+#         "dubai": "Dubai", "abu dhabi": "Abu_Dhabi", "sharjah": "Sharjah",
+#         "ajman": "Ajman", "ras al khaimah": "Ras_Al_Khaimah", "fujairah": "Fujairah",
+#     },
+#     "Saudi_Arabia": {
+#         "riyadh": "Riyadh", "jeddah": "Makkah", "makkah": "Makkah",
+#         "dammam": "Eastern_Province", "khobar": "Eastern_Province", "medina": "Madinah",
+#     },
+#     "Qatar": {"doha": "Doha", "al rayyan": "Al_Rayyan", "lusail": "Al_Daayen"},
+#     "Germany": {"berlin": "Berlin", "munich": "Bavaria", "hamburg": "Hamburg", "frankfurt": "Hesse"},
+#     "United_Kingdom": {"london": "Greater_London", "england": "England", "manchester": "Greater_Manchester"},
+#     "Canada": {"toronto": "Ontario", "ontario": "Ontario", "vancouver": "British_Columbia"},
+#     "Australia": {"sydney": "New_South_Wales", "melbourne": "Victoria"},
+# }
+
+# COUNTRY_ALIASES: Dict[str, str] = {
+#     "usa": "United_States", "us": "United_States", "united states": "United_States",
+#     "uk": "United_Kingdom", "united kingdom": "United_Kingdom",
+#     "india": "India", "uae": "United_Arab_Emirates", "united arab emirates": "United_Arab_Emirates",
+#     "dubai": "United_Arab_Emirates", "saudi arabia": "Saudi_Arabia", "ksa": "Saudi_Arabia",
+#     "qatar": "Qatar", "doha": "Qatar", "germany": "Germany", "canada": "Canada", "australia": "Australia",
+# }
+
+# JOB_CATEGORY_RULES: List[Tuple[str, Tuple[str, ...]]] = [
+#     ("AI_ML_Research", ("machine learning", "deep learning", "computer vision", "nlp", "llm", "ai ", "volumetric", "research scientist")),
+#     ("Data_Science_Analytics", ("data scientist", "data engineer", "analytics", "sql", "warehouse", "etl")),
+#     ("Software_Engineering", ("software engineer", "backend", "frontend", "full stack", "python", "java", "c++", "developer")),
+#     ("Cloud_DevOps_SRE", ("devops", "sre", "kubernetes", "docker", "terraform", "aws", "gcp", "azure")),
+#     ("Academia_Faculty", ("professor", "lecturer", "faculty", "postdoc", "academic", "instructor")),
+# ]
+
+
+# # --- 5. Helpers & CV Loading ---
+# def _safe_folder_name(value: str, fallback: str = "Unspecified") -> str:
+#     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (value or "").strip()).strip("_.")
+#     return cleaned[:60] or fallback
+
+
+# def parse_country_state(location: str) -> Tuple[str, str]:
+#     raw = (location or "").strip()
+#     low = raw.lower()
+#     if not raw or any(k in low for k in ("worldwide", "anywhere", "global")):
+#         return "Remote_Global", "Worldwide"
+#     if "remote" in low and "," not in low and not any(c in low for c in COUNTRY_ALIASES):
+#         return "Remote_Global", "Remote_Unspecified"
+#     for alias, country in COUNTRY_ALIASES.items():
+#         if re.search(rf"\b{re.escape(alias)}\b", low):
+#             for token, state in COUNTRY_STATES.get(country, {}).items():
+#                 if token in low:
+#                     return country, state
+#             return country, "State_Unspecified"
+#     parts = [p.strip() for p in raw.split(",") if p.strip()]
+#     for part in reversed(parts):
+#         p_low = part.lower()
+#         if p_low in US_STATES:
+#             return "United_States", US_STATES[p_low]
+#     return ("Other_Countries", _safe_folder_name(parts[-1], "State_Unspecified")) if parts else ("Unknown_Country", "State_Unspecified")
+
+
+# def classify_job_category(job: dict) -> str:
+#     haystack = f" {job.get('title', '')} {job.get('description', '')[:1200]} ".lower()
+#     for category, keywords in JOB_CATEGORY_RULES:
+#         if any(kw in haystack for kw in keywords):
+#             return category
+#     return "General_Other"
+
+
+# def load_cv_text(path: str) -> str:
+#     if path.lower().endswith(".pdf"):
+#         reader = PdfReader(path)
+#         text = "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
+#         if not text:
+#             raise RuntimeError(f"No selectable text could be extracted from PDF: {path}")
+#         return text
+#     with open(path, "rb") as f:
+#         raw = f.read()
+#     for enc in ("utf-8", "utf-8-sig", "cp1252", "latin-1"):
+#         try:
+#             return raw.decode(enc).strip()
+#         except UnicodeDecodeError:
+#             continue
+#     return raw.decode("utf-8", errors="replace").strip()
+
+
+# def resolve_master_cv() -> str:
+#     if not ask_permission("Load master CV", "\n".join(CV_CANDIDATES), "load_master_cv"):
+#         return FALLBACK_MASTER_CV
+#     cv_path = next((p for p in CV_CANDIDATES if os.path.exists(p)), None)
+#     if not cv_path:
+#         print("[WARN] Master CV file not found; using built-in academic fallback.")
+#         return FALLBACK_MASTER_CV
+#     text = load_cv_text(cv_path)
+#     print(f"Loaded MASTER_CV ({len(text)} chars) from {cv_path}")
+#     return text
+
+
+# MASTER_CV = resolve_master_cv()
+
+
+# # --- 6. Schemas & Gemini Client ---
+# class JobMatch(BaseModel):
+#     ats_score: int = Field(ge=0, le=100)
+#     matched_keywords: List[str]
+#     missing_keywords: List[str]
+#     should_apply: bool
+#     rationale: str
+
+
+# class TailoredCV(BaseModel):
+#     candidate_name: str
+#     contact_line: str
+#     headline: str
+#     summary: str
+#     core_competencies: List[str]
+#     tailored_bullets: List[str]
+#     education_and_credentials: List[str]
+#     cover_note: str
+#     customized_cv_text: str
+
+
+# PREFERRED_MODELS = ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+
+
+# def _status_code(err: Exception) -> Optional[int]:
+#     code = getattr(err, "code", None)
+#     if isinstance(code, int):
+#         return code
+#     msg = str(err)
+#     for c in (400, 403, 404, 429, 500, 502, 503, 504):
+#         if f"{c} " in msg or f"'code': {c}" in msg or f'"code": {c}' in msg:
+#             return c
+#     return None
+
+
+# def generate_structured_with_retry(prompt: str, schema: Type[T], temperature: float = 0.2, max_retries: int = 3) -> T:
+#     if client is None:
+#         raise RuntimeError("GEMINI_API_KEY not configured.")
+#     last_err: Optional[Exception] = None
+#     json_schema = schema.model_json_schema()
+#     for model_id in PREFERRED_MODELS:
+#         for attempt in range(max_retries):
+#             try:
+#                 response = client.models.generate_content(
+#                     model=model_id,
+#                     contents=prompt,
+#                     config=types.GenerateContentConfig(
+#                         response_mime_type="application/json",
+#                         response_json_schema=json_schema,
+#                         temperature=temperature,
+#                     ),
+#                 )
+#                 if getattr(response, "parsed", None) is not None:
+#                     parsed = response.parsed
+#                     return parsed if isinstance(parsed, schema) else schema.model_validate(parsed)
+#                 raw_text = (response.text or "").strip()
+#                 if raw_text:
+#                     return schema.model_validate_json(raw_text)
+#                 raise ValueError("Empty response returned by Gemini.")
+#             except ServerError as e:
+#                 last_err = e
+#                 if _status_code(e) in (500, 502, 503, 504):
+#                     time.sleep(min(20.0, (2 ** attempt) + random.uniform(0.3, 1.2)))
+#                     continue
+#                 raise
+#             except ClientError as e:
+#                 last_err = e
+#                 code = _status_code(e)
+#                 if code == 429:
+#                     time.sleep(min(20.0, (2 ** attempt) + random.uniform(0.8, 2.0)))
+#                     continue
+#                 if code == 404:
+#                     break
+#                 raise
+#             except Exception as e:
+#                 last_err = e
+#                 if attempt < max_retries - 1:
+#                     time.sleep(1.0 + random.uniform(0.2, 0.8))
+#                     continue
+#                 break
+#     raise RuntimeError(f"All candidate models failed. Last error: {last_err}")
+
+
+# # --- 7. Ingestion, Deduplication & Ledger ---
+# def _normalize_job(source: str, title: str, company: str, url: str, description: str = "", location: str = "", raw_email: str = "", slug: str = "") -> dict:
+#     country, state = parse_country_state(location)
+#     job = {
+#         "source": source,
+#         "title": (title or "Unknown Role").strip(),
+#         "company_name": (company or "Unknown Company").strip(),
+#         "url": (url or "").strip(),
+#         "description": description or "",
+#         "location": (location or "").strip(),
+#         "country": country,
+#         "state": state,
+#         "email": (raw_email or "").strip(),
+#         "slug": (slug or title or "role").strip(),
+#     }
+#     job["job_category"] = classify_job_category(job)
+#     return job
+
+
+# def _job_fingerprint(job: dict) -> str:
+#     key = (job.get("url") or f"{job.get('title')}|{job.get('company_name')}").lower().strip()
+#     return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+# def load_seen_hashes() -> Set[str]:
+#     if os.path.exists(SEEN_URLS_PATH):
+#         try:
+#             with open(SEEN_URLS_PATH, "r", encoding="utf-8") as f:
+#                 data = json.load(f)
+#             if isinstance(data, list):
+#                 return set(str(x) for x in data)
+#         except Exception:
+#             pass
+#     return set()
+
+
+# def save_seen_hashes(hashes: Set[str]) -> None:
+#     if not STEP_FLAGS.get("save_seen_jobs", True):
+#         return
+#     with open(SEEN_URLS_PATH, "w", encoding="utf-8") as f:
+#         json.dump(sorted(hashes), f, indent=2)
+
+
+# def append_extracted_ledger(entry: dict) -> str:
+#     ledger_path = os.path.join(ORGANIZED_JOBS_ROOT, EXTRACTED_LEDGER_NAME)
+#     with open(ledger_path, "a", encoding="utf-8") as f:
+#         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+#     return ledger_path
+
+
+# def store_job_record(job: dict, status: str = "NEW_EXTRACTED", prefix: str = "job") -> str:
+#     folder = os.path.join(
+#         ORGANIZED_JOBS_ROOT,
+#         _safe_folder_name(job.get("country", "Unknown_Country")),
+#         _safe_folder_name(job.get("state", "State_Unspecified")),
+#         _safe_folder_name(job.get("job_category", "General_Other")),
+#     )
+#     os.makedirs(folder, exist_ok=True)
+#     fp = job.get("fingerprint") or _job_fingerprint(job)
+#     job["fingerprint"] = fp
+#     job["extraction_status"] = status
+#     record_path = os.path.join(folder, f"{prefix}_{fp[:12]}.json")
+#     with open(record_path, "w", encoding="utf-8") as f:
+#         json.dump(job, f, indent=2, ensure_ascii=False)
+#     append_extracted_ledger(
+#         {
+#             "fingerprint": fp,
+#             "source": job["source"],
+#             "title": job["title"],
+#             "company_name": job["company_name"],
+#             "url": job["url"],
+#             "location": job["location"],
+#             "country": job["country"],
+#             "state": job["state"],
+#             "job_category": job["job_category"],
+#             "record_path": record_path,
+#             "extraction_status": status,
+#         }
+#     )
+#     return record_path
+
+
+# def build_portal_search_links(keywords: str, targets: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
+#     q = urllib.parse.quote_plus(keywords)
+#     q_slug = re.sub(r"[^a-z0-9]+", "-", keywords.lower()).strip("-")
+#     links: Dict[str, Dict[str, str]] = {}
+#     for t in targets:
+#         label = t["label"]
+#         loc_raw = t["location"]
+#         loc = urllib.parse.quote_plus(loc_raw)
+#         loc_slug = re.sub(r"[^a-z0-9]+", "-", loc_raw.lower()).strip("-")
+#         links[label] = {
+#             "linkedin": f"https://www.linkedin.com/jobs/search/?keywords={q}&location={loc}",
+#             "indeed": f"https://in.indeed.com/jobs?q={q}&l={loc}" if label == "India" else f"https://www.indeed.com/jobs?q={q}&l={loc}",
+#             "naukri": f"https://www.naukri.com/{q_slug}-jobs-in-{loc_slug}",
+#             "timesjobs": f"https://www.timesjobs.com/candidate/job-search.html?searchType=personalizedSearch&from=submit&txtKeywords={q}&txtLocation={loc}",
+#         }
+#     return links
+
+
+# def fetch_jobspy_jobs(limit_per_region: int = 10) -> List[dict]:
+#     if scrape_jobs is None:
+#         return []
+#     out: List[dict] = []
+#     for target in SEARCH_TARGETS:
+#         loc = target["location"]
+#         sites = ["linkedin", "indeed", "naukri"] if target["label"] == "India" else ["linkedin", "indeed"]
+#         try:
+#             df = scrape_jobs(
+#                 site_name=sites,
+#                 search_term=SEARCH_KEYWORDS,
+#                 location=loc,
+#                 results_wanted=limit_per_region,
+#                 hours_old=168,
+#                 country_indeed=target.get("country_indeed", "India"),
+#                 linkedin_fetch_description=False,
+#             )
+#             if df is None or df.empty:
+#                 continue
+#             for _, row in df.iterrows():
+#                 emails = row.get("emails")
+#                 raw_email = emails[0] if isinstance(emails, list) and emails else (str(emails) if isinstance(emails, str) else "")
+#                 out.append(
+#                     _normalize_job(
+#                         source=f"{row.get('site') or 'jobspy'}:{target['label']}",
+#                         title=str(row.get("title") or ""),
+#                         company=str(row.get("company") or ""),
+#                         url=str(row.get("job_url") or ""),
+#                         description=str(row.get("description") or ""),
+#                         location=str(row.get("location") or loc),
+#                         raw_email=raw_email,
+#                     )
+#                 )
+#         except Exception as e:
+#             print(f"[WARN] JobSpy ({target['label']}) failed: {e}")
+#     return out
+
+
+# def fetch_timesjobs_jobs(limit: int = 15) -> List[dict]:
+#     if BeautifulSoup is None:
+#         return []
+#     out: List[dict] = []
+#     try:
+#         r = requests.get(
+#             "https://www.timesjobs.com/candidate/job-search.html",
+#             params={"searchType": "personalizedSearch", "from": "submit", "txtKeywords": SEARCH_KEYWORDS, "txtLocation": SEARCH_LOCATION},
+#             headers={"User-Agent": "Mozilla/5.0"},
+#             timeout=20,
+#         )
+#         r.raise_for_status()
+#         soup = BeautifulSoup(r.text, "html.parser")
+#         for card in soup.select("li.clearfix.job-bx")[:limit]:
+#             title_el = card.select_one("h2 a")
+#             company_el = card.select_one("h3.joblist-comp-name")
+#             loc_el = card.select_one("ul.top-jd-dtl li span")
+#             desc_el = card.select_one("ul.list-job-dtl li")
+#             title = title_el.get_text(" ", strip=True) if title_el else ""
+#             link = title_el.get("href", "").strip() if title_el else ""
+#             if title and link:
+#                 out.append(
+#                     _normalize_job(
+#                         "timesjobs",
+#                         title,
+#                         company_el.get_text(" ", strip=True) if company_el else "",
+#                         link,
+#                         desc_el.get_text(" ", strip=True) if desc_el else "",
+#                         loc_el.get_text(" ", strip=True) if loc_el else SEARCH_LOCATION,
+#                     )
+#                 )
+#     except Exception as e:
+#         print(f"[WARN] TimesJobs failed: {e}")
+#     return out
+
+
+# def fetch_arbeitnow_jobs(limit: int = 10) -> List[dict]:
+#     r = requests.get("https://www.arbeitnow.com/api/job-board-api", timeout=20)
+#     r.raise_for_status()
+#     return [_normalize_job("arbeitnow", j.get("title"), j.get("company_name"), j.get("url"), j.get("description", ""), j.get("location", ""), slug=j.get("slug", "")) for j in r.json().get("data", [])[:limit]]
+
+
+# def fetch_remotive_jobs(limit: int = 10) -> List[dict]:
+#     r = requests.get(f"https://remotive.com/api/remote-jobs?limit={limit}", timeout=20)
+#     r.raise_for_status()
+#     return [_normalize_job("remotive", j.get("title"), j.get("company_name"), j.get("url"), j.get("description", ""), j.get("candidate_required_location", "")) for j in r.json().get("jobs", [])[:limit]]
+
+
+# def fetch_remoteok_jobs(limit: int = 10) -> List[dict]:
+#     r = requests.get("https://remoteok.com/api", headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+#     r.raise_for_status()
+#     rows = [x for x in r.json() if isinstance(x, dict) and x.get("position")][:limit]
+#     return [_normalize_job("remoteok", j.get("position"), j.get("company"), j.get("url") or j.get("apply_url", ""), j.get("description", ""), j.get("location", ""), slug=j.get("slug", "")) for j in rows]
+
+
+# def fetch_himalayas_jobs(limit: int = 10) -> List[dict]:
+#     capped = max(1, min(limit, 20))
+#     r = requests.get(f"https://himalayas.app/jobs/api?limit={capped}", timeout=20)
+#     r.raise_for_status()
+#     return [_normalize_job("himalayas", j.get("title"), j.get("companyName"), j.get("applicationLink") or j.get("guid", ""), j.get("description", ""), ", ".join(j.get("locationRestrictions") or [])) for j in r.json().get("jobs", [])[:capped]]
+
+
+# def fetch_rss_jobs(feeds: List[str], per_feed: int = 10) -> List[dict]:
+#     out: List[dict] = []
+#     for feed_url in feeds:
+#         try:
+#             r = requests.get(feed_url, timeout=20)
+#             r.raise_for_status()
+#             root = ET.fromstring(r.content)
+#             for item in root.findall(".//item")[:per_feed]:
+#                 out.append(_normalize_job("rss", (item.findtext("title") or "").strip(), "RSS Source", (item.findtext("link") or "").strip(), (item.findtext("description") or "").strip()))
+#         except Exception as e:
+#             print(f"[WARN] RSS failed ({feed_url}): {e}")
+#     return out
+
+
+# def fetch_ats_jobs(targets: Dict[str, List[str]], per_board: int = 10) -> List[dict]:
+#     out: List[dict] = []
+#     for token in targets.get("greenhouse", []):
+#         try:
+#             r = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true", timeout=20)
+#             r.raise_for_status()
+#             for j in r.json().get("jobs", [])[:per_board]:
+#                 out.append(_normalize_job(f"greenhouse:{token}", j.get("title"), token, j.get("absolute_url"), j.get("content", ""), (j.get("location") or {}).get("name", "")))
+#         except Exception as e:
+#             print(f"[WARN] Greenhouse {token} failed: {e}")
+#     return out
+
+
+# def fetch_global_jobs(per_source_limit: int = 8, total_limit: int = 15, seen_hashes: Optional[Set[str]] = None) -> List[dict]:
+#     seen = set(seen_hashes or set())
+#     combined: List[dict] = []
+
+#     if ask_permission("Save portal search links", SEARCH_KEYWORDS, "save_portal_search_links"):
+#         with open(os.path.join(ORGANIZED_JOBS_ROOT, "portal_search_links.json"), "w", encoding="utf-8") as f:
+#             json.dump(build_portal_search_links(SEARCH_KEYWORDS, SEARCH_TARGETS), f, indent=2)
+
+#     dedupe_enabled = ask_permission("Deduplicate jobs", f"Seen count: {len(seen)}", "dedupe_jobs")
+#     categorize_enabled = ask_permission("Categorize jobs into folders", ORGANIZED_JOBS_ROOT, "categorize_job_folders")
+
+#     sources = [
+#         ("fetch_linkedin_indeed_naukri", "LinkedIn + Indeed + Naukri", lambda: fetch_jobspy_jobs(per_source_limit)),
+#         ("fetch_timesjobs", "TimesJobs", lambda: fetch_timesjobs_jobs(per_source_limit)),
+#         ("fetch_arbeitnow", "Arbeitnow", lambda: fetch_arbeitnow_jobs(per_source_limit)),
+#         ("fetch_remotive", "Remotive", lambda: fetch_remotive_jobs(per_source_limit)),
+#         ("fetch_remoteok", "RemoteOK", lambda: fetch_remoteok_jobs(per_source_limit)),
+#         ("fetch_himalayas", "Himalayas", lambda: fetch_himalayas_jobs(per_source_limit)),
+#         ("fetch_rss_feeds", "RSS Feeds", lambda: fetch_rss_jobs(RSS_FEEDS, per_source_limit)),
+#         ("fetch_ats_boards", "ATS Boards", lambda: fetch_ats_jobs(ATS_TARGETS, per_source_limit)),
+#     ]
+
+#     for flag, label, fn in sources:
+#         if not ask_permission(f"Fetch from {label}", f"Limit: {per_source_limit}", flag):
+#             continue
+#         try:
+#             batch = fn() or []
+#             print(f"-> {label}: fetched {len(batch)}")
+#             for job in batch:
+#                 fp = _job_fingerprint(job)
+#                 job["fingerprint"] = fp
+#                 is_dup = dedupe_enabled and (fp in seen)
+#                 status = "DUPLICATE_ARCHIVED" if is_dup else "NEW_EXTRACTED"
+#                 if categorize_enabled:
+#                     store_job_record(job, status=status, prefix="dup" if is_dup else "job")
+#                 else:
+#                     append_extracted_ledger({"fingerprint": fp, "extraction_status": status, **job})
+#                 if is_dup:
+#                     continue
+#                 seen.add(fp)
+#                 combined.append(job)
+#                 if len(combined) >= total_limit:
+#                     return combined
+#         except Exception as e:
+#             print(f"[WARN] {label} failed: {e}")
+#     return combined
+
+
+# # --- 8. Scoring, Tailoring & PDF Rendering ---
+# def extract_employer_email(job: dict) -> str:
+#     for key in ("email", "contact_email", "apply_email"):
+#         val = (job.get(key) or "").strip()
+#         if "@" in val:
+#             return val
+#     match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", f"{job.get('description', '')} {job.get('url', '')}")
+#     return match.group(0) if match else ""
+
+
+# def score_job(job: dict, cv_text: str) -> JobMatch:
+#     if client is None:
+#         hay = f"{job.get('title', '')} {job.get('description', '')}".lower()
+#         kw = [k for k in ("python", "pytorch", "ai", "vision", "research", "sql") if k in hay]
+#         return JobMatch(ats_score=min(90, 40 + len(kw) * 8), matched_keywords=kw, missing_keywords=[], should_apply=True, rationale="Fallback score.")
+#     prompt = f"Compare CV vs job and return JSON ATS score (0-100).\nCV:\n{cv_text[:12000]}\nRole: {job.get('title')} @ {job.get('company_name')}\nDesc:\n{(job.get('description') or '')[:4000]}"
+#     return generate_structured_with_retry(prompt, JobMatch, temperature=0.2)
+
+
+# def customize_cv_for_role(job: dict, match: JobMatch, source_cv: str, target_score: int = 60, iteration: int = 1) -> TailoredCV:
+#     if client is None:
+#         role = job.get("title", "Target Role")
+#         company = job.get("company_name", "Organization")
+#         summary = f"Ajitesh Moy Ghosh (AMG), CSE Assistant Professor, tailored for {role} at {company}."
+#         return TailoredCV(
+#             candidate_name="Ajitesh Moy Ghosh (AMG)",
+#             contact_line="Parul Institute of Technology (CSE)",
+#             headline=f"3D Medical Imaging & AI Researcher | {role}",
+#             summary=summary,
+#             core_competencies=["Python", "PyTorch", "3D Deep Learning", "Volumetric Attention", "DBMS"],
+#             tailored_bullets=["Researching volumetric attention networks for LDCT/LUNA16 nodule analysis.", "Teaching DBMS_03010504PC05 lectures and Lab 374-L."],
+#             education_and_credentials=["Assistant Professor (CSE), Parul Institute of Technology"],
+#             cover_note=f"Application for {role} at {company} (ATS {match.ats_score}/100).",
+#             customized_cv_text=summary + "\n" + source_cv[:2000],
+#         )
+#     prompt = f"Tailor CV truthfully for {job.get('title')} @ {job.get('company_name')} (iter {iteration}, target {target_score}).\nCV:\n{source_cv[:12000]}\nDesc:\n{(job.get('description') or '')[:3500]}"
+#     return generate_structured_with_retry(prompt, TailoredCV, temperature=0.35)
+
+
+# def _wrap_safe(text: Optional[str], max_token_len: int = 40) -> str:
+#     cleaned = (text or "").encode("latin-1", "replace").decode("latin-1")
+#     cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+#     cleaned = re.sub(r"\s+", " ", cleaned).strip()
+#     tokens = re.split(r"(\s+)", cleaned)
+#     out: List[str] = []
+#     for tok in tokens:
+#         if not tok or tok.isspace():
+#             out.append(tok)
+#         elif len(tok) > max_token_len:
+#             out.append(" ".join(tok[i : i + max_token_len] for i in range(0, len(tok), max_token_len)))
+#         else:
+#             out.append(tok)
+#     return "".join(out).strip() or "N/A"
+
+
+# def build_cv_pdf(cv: TailoredCV, target_role: str, company: str, ats_score: int, out_path: str) -> str:
+#     pdf = FPDF(orientation="P", unit="mm", format="A4")
+#     pdf.set_margins(left=14, top=14, right=14)
+#     pdf.set_auto_page_break(auto=True, margin=14)
+#     pdf.add_page()
+#     usable_w = pdf.epw
+
+#     def write_line(text: str, h: float, style: str = "", size: float = 9.5, indent: float = 0.0, token_len: int = 45) -> None:
+#         w = max(20.0, usable_w - indent)
+#         pdf.set_x(pdf.l_margin + indent)
+#         pdf.set_font("Helvetica", style, size)
+#         pdf.multi_cell(w, h, _wrap_safe(text, token_len), wrapmode="CHAR")
+
+#     write_line(cv.candidate_name or "Ajitesh Moy Ghosh (AMG)", 8.0, "B", 15, token_len=80)
+#     write_line(cv.headline, 5.5, "B", 10, token_len=80)
+#     write_line(f"{cv.contact_line} | Target: {target_role} @ {company} | ATS: {ats_score}/100", 5.0, "I", 8.5, token_len=45)
+#     pdf.ln(2)
+
+#     write_line("Executive Summary", 6.0, "B", 11)
+#     write_line(cv.summary, 5.0, "", 9.5)
+#     pdf.ln(2)
+
+#     if cv.core_competencies:
+#         write_line("Core Competencies", 6.0, "B", 11)
+#         write_line(" | ".join(cv.core_competencies), 4.8, "", 9.0)
+#         pdf.ln(2)
+
+#     if cv.tailored_bullets:
+#         write_line("Highlights", 6.0, "B", 11)
+#         for b in cv.tailored_bullets:
+#             write_line(f"- {b}", 4.8, "", 9.0, indent=2.0)
+#     if cv.cover_note:
+#         pdf.ln(1)
+#         write_line("Cover Note", 6.0, "B", 11)
+#         write_line(cv.cover_note, 4.8, "", 9.0)
+
+#     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+#     pdf.output(out_path)
+#     return out_path
+
+
+# def export_jobs_pdf(root_dir: Optional[str] = None, output_path: str = DIGEST_PDF_PATH) -> Optional[str]:
+#     if not ask_permission("Export JSON jobs to PDF", output_path, "export_jobs_pdf"):
+#         return None
+#     base = root_dir or ORGANIZED_JOBS_ROOT
+#     ledger_path = os.path.join(base, EXTRACTED_LEDGER_NAME)
+#     records: List[dict] = []
+#     if os.path.isfile(ledger_path):
+#         with open(ledger_path, "r", encoding="utf-8") as f:
+#             for line in f:
+#                 if line.strip():
+#                     try:
+#                         records.append(json.loads(line))
+#                     except json.JSONDecodeError:
+#                         continue
+
+#     pdf = FPDF()
+#     pdf.set_margins(14, 14, 14)
+#     pdf.set_auto_page_break(auto=True, margin=14)
+#     pdf.add_page()
+
+#     def write(text: str, h: float, style: str = "", size: float = 9.0) -> None:
+#         pdf.set_x(pdf.l_margin)
+#         pdf.set_font("helvetica", style, size)
+#         pdf.multi_cell(pdf.epw, h, _wrap_safe(text, 40), wrapmode="CHAR")
+
+#     write("Automated Job Pipeline - Digest Report", 10, "B", 15)
+#     write(f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | Records: {len(records)}", 6, "", 9)
+#     pdf.ln(2)
+#     for idx, job in enumerate(records, 1):
+#         write(f"{idx}. {job.get('title', 'Unknown Role')} - {job.get('company_name', 'Unknown Company')}", 5.2, "B", 9.5)
+#         write(f"Status: {job.get('extraction_status', '')} | Region: {job.get('country', '')}/{job.get('state', '')}", 4.5, "", 8.5)
+#         if job.get("url"):
+#             write(f"URL: {job.get('url')}", 4.5, "", 8.5)
+#         pdf.ln(1.5)
+
+#     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+#     pdf.output(output_path)
+#     print(f"[DONE] Wrote PDF report to {output_path}")
+#     return output_path
+
+
+# def send_email(recipient: str, subject: str, body: str, attachment_path: Optional[str] = None) -> bool:
+#     if not recipient or not (GMAIL_SENDER and GMAIL_APP_PASSWORD):
+#         return False
+#     msg = EmailMessage()
+#     msg["From"] = GMAIL_SENDER
+#     msg["To"] = recipient
+#     msg["Subject"] = subject
+#     msg.set_content(body)
+#     if attachment_path and os.path.exists(attachment_path):
+#         with open(attachment_path, "rb") as f:
+#             msg.add_attachment(f.read(), maintype="application", subtype="pdf", filename=os.path.basename(attachment_path))
+#     for port in (465, 587):
+#         try:
+#             if port == 465:
+#                 with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=25) as s:
+#                     s.login(GMAIL_SENDER, GMAIL_APP_PASSWORD)
+#                     s.send_message(msg)
+#             else:
+#                 with smtplib.SMTP("smtp.gmail.com", 587, timeout=25) as s:
+#                     s.ehlo(); s.starttls(); s.ehlo()
+#                     s.login(GMAIL_SENDER, GMAIL_APP_PASSWORD)
+#                     s.send_message(msg)
+#             return True
+#         except Exception as e:
+#             print(f"[SMTP WARN {port}] {e}")
+#     if STEP_FLAGS.get("log_email_fallback", True):
+#         existing = []
+#         if os.path.exists(NOTIFICATIONS_LOG_PATH):
+#             try:
+#                 with open(NOTIFICATIONS_LOG_PATH, "r", encoding="utf-8") as f:
+#                     existing = json.load(f)
+#             except Exception:
+#                 existing = []
+#         existing.append({"to": recipient, "subject": subject, "attachment_path": attachment_path, "body": body})
+#         with open(NOTIFICATIONS_LOG_PATH, "w", encoding="utf-8") as f:
+#             json.dump(existing, f, indent=2)
+#     return False
+
+
+# def _slug(value: Optional[str]) -> str:
+#     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", (value or "role").strip()).strip("_")
+#     return cleaned[:40] or "role"
+
+
+# def main() -> None:
+#     seen_hashes = load_seen_hashes() if ask_permission("Load seen job fingerprints", SEEN_URLS_PATH, "load_seen_jobs") else set()
+#     jobs = fetch_global_jobs(per_source_limit=8, total_limit=15, seen_hashes=seen_hashes)
+#     queue: List[dict] = []
+#     generated_pdfs: List[str] = []
+
+#     for i, job in enumerate(jobs):
+#         title = job.get("title", "Unknown Role")
+#         company = job.get("company_name", "Unknown Company")
+#         if not ask_permission(f"Score CV for job #{i}", f"{title} @ {company}", "score_jobs"):
+#             continue
+#         match = score_job(job, MASTER_CV)
+#         tailored = customize_cv_for_role(job, match, MASTER_CV, target_score=60, iteration=1)
+#         pdf_path = os.path.join(CV_OUTPUT_DIR, f"cv_{i}_{_slug(title)}_ats{match.ats_score}.pdf")
+#         if ask_permission(f"Export CV PDF for job #{i}", pdf_path, "export_pdf"):
+#             build_cv_pdf(tailored, title, company, match.ats_score, pdf_path)
+#             generated_pdfs.append(pdf_path)
+#         seen_hashes.add(job["fingerprint"])
+#         queue.append({"id": i, "title": title, "company": company, "url": job.get("url", ""), "ats_score": match.ats_score, "pdf_path": pdf_path})
+#         if APPROVAL_EMAIL and ask_permission("Send approval email", APPROVAL_EMAIL, "send_approval_email"):
+#             send_email(APPROVAL_EMAIL, f"[CV Queue] {title} @ {company} (ATS {match.ats_score})", tailored.cover_note, pdf_path)
+
+#     if ask_permission("Save approval_queue.json", QUEUE_FILE_PATH, "save_queue"):
+#         with open(QUEUE_FILE_PATH, "w", encoding="utf-8") as f:
+#             json.dump(queue, f, indent=2)
+#     save_seen_hashes(seen_hashes)
+#     export_jobs_pdf(root_dir=ORGANIZED_JOBS_ROOT, output_path=DIGEST_PDF_PATH)
+#     print(f"[DONE] Tailored CV PDFs: {len(generated_pdfs)} in {CV_OUTPUT_DIR}")
+
+
+# if __name__ == "__main__":
+#     main()
+
+
 import hashlib
 import json
 import os
@@ -2497,11 +3370,20 @@ from typing import Dict, List, Optional, Set, Tuple, Type, TypeVar
 
 import requests
 from fpdf import FPDF
-from google import genai
-from google.genai import types
-from google.genai.errors import ClientError, ServerError
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
+
+try:
+    from google import genai
+    from google.genai import types
+    from google.genai.errors import ClientError, ServerError
+    GENAI_AVAILABLE = True
+except ImportError:
+    genai = None
+    types = None
+    ClientError = Exception
+    ServerError = Exception
+    GENAI_AVAILABLE = False
 
 try:
     from bs4 import BeautifulSoup
@@ -2614,9 +3496,11 @@ GMAIL_APP_PASSWORD = _env_secret("GMAIL_APP_PASSWORD").replace(" ", "")
 APPROVAL_EMAIL = _env_secret("APPROVAL_EMAIL")
 SERPAPI_KEY = _env_secret("SERPAPI_KEY")
 
-client: Optional[genai.Client] = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
-if client is None:
-    print("[WARN] GEMINI_API_KEY not set; Gemini scoring/tailoring will use deterministic fallback.")
+client = genai.Client(api_key=GEMINI_API_KEY) if (GENAI_AVAILABLE and GEMINI_API_KEY) else None
+if not GENAI_AVAILABLE:
+    print("[WARN] google-genai not installed; using deterministic keyword scoring/CV fallback.")
+elif client is None:
+    print("[WARN] GEMINI_API_KEY not set; using deterministic keyword scoring/CV fallback.")
 
 SEARCH_KEYWORDS = _env_secret("JOB_KEYWORDS") or "AI Machine Learning Computer Vision Python Research"
 SEARCH_LOCATION = _env_secret("JOB_LOCATION") or "India"
@@ -2629,12 +3513,7 @@ SEARCH_TARGETS: List[Dict[str, str]] = [
     {"label": "Qatar", "location": "Qatar", "country_indeed": "Qatar"},
 ]
 
-ATS_TARGETS: Dict[str, List[str]] = {
-    "greenhouse": [],
-    "lever": [],
-    "ashby": [],
-}
-
+ATS_TARGETS: Dict[str, List[str]] = {"greenhouse": [], "lever": [], "ashby": []}
 RSS_FEEDS: List[str] = []
 
 FALLBACK_MASTER_CV = (
@@ -2819,7 +3698,7 @@ def _status_code(err: Exception) -> Optional[int]:
 
 def generate_structured_with_retry(prompt: str, schema: Type[T], temperature: float = 0.2, max_retries: int = 3) -> T:
     if client is None:
-        raise RuntimeError("GEMINI_API_KEY not configured.")
+        raise RuntimeError("GEMINI_API_KEY / google-genai not configured.")
     last_err: Optional[Exception] = None
     json_schema = schema.model_json_schema()
     for model_id in PREFERRED_MODELS:
