@@ -44,8 +44,24 @@ jobs:
           JOB_COUNTRY_INDEED: "India"
         run: python job_pipeline.py
 
+      - name: Verify generated PDF
+      run: |
+        ls -la job_pipeline_report.pdf job_pipeline_data/ || true
+        find . -maxdepth 3 -name "*.pdf"
+
+      - name: Upload artifact
+      uses: actions/upload-artifact@v4
+    with:
+      - name: job-pipeline-output-${{ github.run_number }}
+      path: |
+        job_pipeline_report.pdf
+        jobs_by_region_category/
+        job_pipeline_data/
+      if-no-files-found: warn
+
+
       - name: Upload extracted folders & ledger as artifact
-        uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v4
         with:
           name: job-pipeline-output-${{ github.run_number }}
           path: |
