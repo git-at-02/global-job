@@ -1022,668 +1022,668 @@ if ask_permission("Sync queue, customized CVs & PDFs to Google Drive", PIPELINE_
     print("Synced to Drive:", PIPELINE_DIR)
 
 
-# import hashlib
-# import json
-# import os
-# import re
-# import shutil
-# import urllib.parse
-# import xml.etree.ElementTree as ET
-# from typing import Dict, List, Optional, Set, Tuple
-# import requests
-
-# # Optional imports for JobSpy & HTML parsing
-# try:
-#     from bs4 import BeautifulSoup
-# except ImportError:
-#     BeautifulSoup = None
-
-# try:
-#     from jobspy import scrape_jobs
-# except ImportError:
-#     scrape_jobs = None
-
-# # Add these keys to your STEP_FLAGS dict (keep INTERACTIVE_PERMISSIONS = False in Colab):
-# STEP_FLAGS.update({
-#     "fetch_arbeitnow": True,
-#     "fetch_remotive": True,
-#     "fetch_remoteok": True,
-#     "fetch_himalayas": True,
-#     "fetch_rss_feeds": True,
-#     "fetch_ats_boards": False,
-#     "fetch_linkedin_indeed_naukri": True,  # India + Middle East via python-jobspy
-#     "fetch_timesjobs": True,               # best-effort HTML search parser
-#     "save_portal_search_links": True,      # includes Bayt, GulfTalent & Naukrigulf
-#     "dedupe_jobs": True,
-#     "categorize_job_folders": True,
-#     "route_present_files": True,
-# })
-
-# PIPELINE_BASE_DIR = PIPELINE_DIR
-# PIPELINE_BASE_DIR = "/content/drive/MyDrive/job_pipeline"
-# ORGANIZED_JOBS_ROOT = os.path.join(PIPELINE_BASE_DIR, "jobs_by_region_category")
-# LOCAL_FALLBACK_ROOT = "/content/jobs_by_region_category"
-
-# SEARCH_KEYWORDS = "AI Machine Learning Computer Vision Python Research"
-
-# # Multi-region search targets passed to JobSpy and portal link generators
-# SEARCH_TARGETS: List[Dict[str, str]] = [
-#     {"label": "India", "location": "India", "country_indeed": "India"},
-#     {"label": "UAE", "location": "United Arab Emirates", "country_indeed": "United Arab Emirates"},
-#     {"label": "Saudi_Arabia", "location": "Saudi Arabia", "country_indeed": "Saudi Arabia"},
-#     {"label": "Qatar", "location": "Qatar", "country_indeed": "Qatar"},
-# ]
-
-# ATS_TARGETS: Dict[str, List[str]] = {
-#     "greenhouse": [],  # e.g. ["stripe", "anthropic"]
-#     "lever": [],       # e.g. ["figma"]
-#     "ashby": [],       # e.g. ["openai"]
-# }
-
-# RSS_FEEDS: List[str] = [
-#     # Add verified RSS/Atom job feed URLs here
-# ]
-
-# US_STATES: Dict[str, str] = {
-#     "al": "Alabama", "alabama": "Alabama", "ak": "Alaska", "alaska": "Alaska",
-#     "az": "Arizona", "arizona": "Arizona", "ar": "Arkansas", "arkansas": "Arkansas",
-#     "ca": "California", "california": "California", "co": "Colorado", "colorado": "Colorado",
-#     "ct": "Connecticut", "connecticut": "Connecticut", "de": "Delaware", "delaware": "Delaware",
-#     "fl": "Florida", "florida": "Florida", "ga": "Georgia", "georgia": "Georgia",
-#     "hi": "Hawaii", "hawaii": "Hawaii", "id": "Idaho", "idaho": "Idaho",
-#     "il": "Illinois", "illinois": "Illinois", "in": "Indiana", "indiana": "Indiana",
-#     "ia": "Iowa", "iowa": "Iowa", "ks": "Kansas", "kansas": "Kansas",
-#     "ky": "Kentucky", "kentucky": "Kentucky", "la": "Louisiana", "louisiana": "Louisiana",
-#     "me": "Maine", "maine": "Maine", "md": "Maryland", "maryland": "Maryland",
-#     "ma": "Massachusetts", "massachusetts": "Massachusetts", "mi": "Michigan", "michigan": "Michigan",
-#     "mn": "Minnesota", "minnesota": "Minnesota", "ms": "Mississippi", "mississippi": "Mississippi",
-#     "mo": "Missouri", "missouri": "Missouri", "mt": "Montana", "montana": "Montana",
-#     "ne": "Nebraska", "nebraska": "Nebraska", "nv": "Nevada", "nevada": "Nevada",
-#     "nh": "New_Hampshire", "new hampshire": "New_Hampshire", "nj": "New_Jersey", "new jersey": "New_Jersey",
-#     "nm": "New_Mexico", "new mexico": "New_Mexico", "ny": "New_York", "new york": "New_York",
-#     "nc": "North_Carolina", "north carolina": "North_Carolina", "nd": "North_Dakota", "north dakota": "North_Dakota",
-#     "oh": "Ohio", "ohio": "Ohio", "ok": "Oklahoma", "oklahoma": "Oklahoma",
-#     "or": "Oregon", "oregon": "Oregon", "pa": "Pennsylvania", "pennsylvania": "Pennsylvania",
-#     "ri": "Rhode_Island", "rhode island": "Rhode_Island", "sc": "South_Carolina", "south carolina": "South_Carolina",
-#     "sd": "South_Dakota", "south dakota": "South_Dakota", "tn": "Tennessee", "tennessee": "Tennessee",
-#     "tx": "Texas", "texas": "Texas", "ut": "Utah", "utah": "Utah",
-#     "vt": "Vermont", "vermont": "Vermont", "va": "Virginia", "virginia": "Virginia",
-#     "wa": "Washington", "washington": "Washington", "wv": "West_Virginia", "west virginia": "West_Virginia",
-#     "wi": "Wisconsin", "wisconsin": "Wisconsin", "wy": "Wyoming", "wyoming": "Wyoming",
-# }
-
-# COUNTRY_STATES: Dict[str, Dict[str, str]] = {
-#     "India": {
-#         "gujarat": "Gujarat", "ahmedabad": "Gujarat", "vadodara": "Gujarat",
-#         "maharashtra": "Maharashtra", "mumbai": "Maharashtra", "pune": "Maharashtra",
-#         "karnataka": "Karnataka", "bengaluru": "Karnataka", "bangalore": "Karnataka",
-#         "telangana": "Telangana", "hyderabad": "Telangana", "tamil nadu": "Tamil_Nadu",
-#         "chennai": "Tamil_Nadu", "delhi": "Delhi", "new delhi": "Delhi",
-#         "uttar pradesh": "Uttar_Pradesh", "noida": "Uttar_Pradesh",
-#         "west bengal": "West_Bengal", "kolkata": "West_Bengal",
-#     },
-#     "United_Arab_Emirates": {
-#         "dubai": "Dubai", "abu dhabi": "Abu_Dhabi", "sharjah": "Sharjah",
-#         "ajman": "Ajman", "ras al khaimah": "Ras_Al_Khaimah", "fujairah": "Fujairah",
-#         "umm al quwain": "Umm_Al_Quwain", "al ain": "Abu_Dhabi",
-#     },
-#     "Saudi_Arabia": {
-#         "riyadh": "Riyadh", "jeddah": "Makkah", "makkah": "Makkah", "mecca": "Makkah",
-#         "dammam": "Eastern_Province", "khobar": "Eastern_Province", "dhahran": "Eastern_Province",
-#         "al khobar": "Eastern_Province", "medina": "Madinah", "madinah": "Madinah",
-#         "neom": "Tabuk", "tabuk": "Tabuk",
-#     },
-#     "Qatar": {
-#         "doha": "Doha", "al rayyan": "Al_Rayyan", "al wakrah": "Al_Wakrah",
-#         "lusail": "Al_Daayen",
-#     },
-#     "Oman": {
-#         "muscat": "Muscat", "salalah": "Dhofar", "sohar": "Al_Batinah_North",
-#     },
-#     "Kuwait": {
-#         "kuwait city": "Al_Asimah", "hawalli": "Hawalli", "ahmadi": "Al_Ahmadi",
-#     },
-#     "Bahrain": {
-#         "manama": "Capital_Governorate", "muharraq": "Muharraq", "riffa": "Southern_Governorate",
-#     },
-#     "Jordan": {
-#         "amman": "Amman", "irbid": "Irbid", "zarqa": "Zarqa", "aqaba": "Aqaba",
-#     },
-#     "Germany": {
-#         "berlin": "Berlin", "bavaria": "Bavaria", "bayern": "Bavaria", "munich": "Bavaria",
-#         "hamburg": "Hamburg", "hesse": "Hesse", "hessen": "Hesse", "frankfurt": "Hesse",
-#         "baden-wurttemberg": "Baden_Wurttemberg", "stuttgart": "Baden_Wurttemberg",
-#     },
-#     "United_Kingdom": {
-#         "london": "Greater_London", "england": "England", "scotland": "Scotland",
-#         "wales": "Wales", "manchester": "Greater_Manchester",
-#     },
-#     "Canada": {
-#         "ontario": "Ontario", "toronto": "Ontario", "british columbia": "British_Columbia",
-#         "vancouver": "British_Columbia", "quebec": "Quebec", "montreal": "Quebec",
-#     },
-#     "Australia": {
-#         "new south wales": "New_South_Wales", "sydney": "New_South_Wales",
-#         "victoria": "Victoria", "melbourne": "Victoria",
-#     },
-# }
-
-# COUNTRY_ALIASES: Dict[str, str] = {
-#     "usa": "United_States", "us": "United_States", "united states": "United_States",
-#     "uk": "United_Kingdom", "u.k.": "United_Kingdom", "united kingdom": "United_Kingdom",
-#     "india": "India",
-#     "uae": "United_Arab_Emirates", "u.a.e.": "United_Arab_Emirates",
-#     "united arab emirates": "United_Arab_Emirates", "dubai": "United_Arab_Emirates",
-#     "abu dhabi": "United_Arab_Emirates",
-#     "saudi arabia": "Saudi_Arabia", "ksa": "Saudi_Arabia", "riyadh": "Saudi_Arabia",
-#     "jeddah": "Saudi_Arabia",
-#     "qatar": "Qatar", "doha": "Qatar",
-#     "oman": "Oman", "muscat": "Oman",
-#     "kuwait": "Kuwait",
-#     "bahrain": "Bahrain", "manama": "Bahrain",
-#     "jordan": "Jordan", "amman": "Jordan",
-#     "germany": "Germany", "canada": "Canada", "australia": "Australia",
-#     "france": "France", "netherlands": "Netherlands", "switzerland": "Switzerland",
-#     "singapore": "Singapore", "japan": "Japan", "ireland": "Ireland", "spain": "Spain",
-# }
-
-# JOB_CATEGORY_RULES: List[Tuple[str, Tuple[str, ...]]] = [
-#     ("AI_ML_Research", ("machine learning", "deep learning", "computer vision", "nlp", "llm", "ai ", "artificial intelligence", "volumetric", "research scientist")),
-#     ("Data_Science_Analytics", ("data scientist", "data engineer", "analytics", "bi ", "sql", "warehouse", "etl")),
-#     ("Software_Engineering", ("software engineer", "backend", "frontend", "full stack", "fullstack", "golang", "rust", "python", "java", "c++", "developer")),
-#     ("Cloud_DevOps_SRE", ("devops", "sre", "site reliability", "kubernetes", "docker", "terraform", "aws", "gcp", "azure", "infrastructure")),
-#     ("Product_Project_Management", ("project manager", "product manager", "program manager", "scrum", "delivery lead", "operations manager")),
-#     ("Security_Compliance", ("security", "cybersecurity", "soc", "appsec", "infosec", "compliance")),
-#     ("Design_UX", ("designer", "ux", "ui", "product design", "figma")),
-#     ("Academia_Faculty", ("professor", "lecturer", "faculty", "postdoc", "academic", "instructor")),
-# ]
-
-
-# def _safe_folder_name(value: str, fallback: str = "Unspecified") -> str:
-#     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (value or "").strip()).strip("_.")
-#     return cleaned[:60] or fallback
-
-
-# def parse_country_state(location: str) -> Tuple[str, str]:
-#     raw = (location or "").strip()
-#     low = raw.lower()
-
-#     if not raw or any(k in low for k in ("worldwide", "anywhere", "global")):
-#         return "Remote_Global", "Worldwide"
-
-#     if "remote" in low and "," not in low and not any(c in low for c in COUNTRY_ALIASES):
-#         return "Remote_Global", "Remote_Unspecified"
-
-#     for alias, country in COUNTRY_ALIASES.items():
-#         if re.search(rf"\b{re.escape(alias)}\b", low):
-#             state_map = COUNTRY_STATES.get(country, {})
-#             for token, state in state_map.items():
-#                 if token in low:
-#                     return country, state
-#             return country, "State_Unspecified"
-
-#     parts = [p.strip() for p in raw.split(",") if p.strip()]
-#     for part in reversed(parts):
-#         p_low = part.lower()
-#         if p_low in US_STATES:
-#             return "United_States", US_STATES[p_low]
-#         for alias, country in COUNTRY_ALIASES.items():
-#             if alias in p_low:
-#                 return country, "State_Unspecified"
-
-#     if parts:
-#         return "Other_Countries", _safe_folder_name(parts[-1], "State_Unspecified")
-#     return "Unknown_Country", "State_Unspecified"
-
-
-# def classify_job_category(job: dict) -> str:
-#     haystack = f" {job.get('title', '')} {job.get('description', '')[:1200]} ".lower()
-#     for category, keywords in JOB_CATEGORY_RULES:
-#         if any(kw in haystack for kw in keywords):
-#             return category
-#     return "General_Other"
-
-
-# def get_job_folder(job: dict, root_dir: Optional[str] = None) -> str:
-#     base = root_dir or (ORGANIZED_JOBS_ROOT if os.path.exists(PIPELINE_BASE_DIR) else LOCAL_FALLBACK_ROOT)
-#     country, state = parse_country_state(job.get("location", ""))
-#     category = classify_job_category(job)
-#     folder = os.path.join(
-#         base,
-#         _safe_folder_name(country, "Unknown_Country"),
-#         _safe_folder_name(state, "State_Unspecified"),
-#         _safe_folder_name(category, "General_Other"),
-#     )
-#     os.makedirs(folder, exist_ok=True)
-#     return folder
-
-
-# def _normalize_job(
-#     source: str,
-#     title: str,
-#     company: str,
-#     url: str,
-#     description: str = "",
-#     location: str = "",
-#     raw_email: str = "",
-#     slug: str = "",
-# ) -> dict:
-#     return {
-#         "source": source,
-#         "title": (title or "Unknown Role").strip(),
-#         "company_name": (company or "Unknown Company").strip(),
-#         "url": (url or "").strip(),
-#         "description": description or "",
-#         "location": (location or "").strip(),
-#         "email": (raw_email or "").strip(),
-#         "slug": (slug or title or "role").strip(),
-#     }
-
-
-# def _job_fingerprint(job: dict) -> str:
-#     key = (job.get("url") or f"{job.get('title')}|{job.get('company_name')}").lower().strip()
-#     return hashlib.sha256(key.encode("utf-8")).hexdigest()
-
-
-# def build_portal_search_links(keywords: str, targets: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
-#     """Build direct search URLs for India and Middle East portals."""
-#     q = urllib.parse.quote_plus(keywords)
-#     q_slug = re.sub(r"[^a-z0-9]+", "-", keywords.lower()).strip("-")
-#     links: Dict[str, Dict[str, str]] = {}
-
-#     for t in targets:
-#         label = t["label"]
-#         loc_raw = t["location"]
-#         loc = urllib.parse.quote_plus(loc_raw)
-#         loc_slug = re.sub(r"[^a-z0-9]+", "-", loc_raw.lower()).strip("-")
-#         is_middle_east = label in ("UAE", "Saudi_Arabia", "Qatar", "Oman", "Kuwait", "Bahrain", "Jordan")
-
-#         region_links = {
-#             "linkedin": f"https://www.linkedin.com/jobs/search/?keywords={q}&location={loc}",
-#             "indeed": f"https://www.indeed.com/jobs?q={q}&l={loc}" if is_middle_east else f"https://in.indeed.com/jobs?q={q}&l={loc}",
-#             "naukri": f"https://www.naukri.com/{q_slug}-jobs-in-{loc_slug}",
-#             "timesjobs": f"https://www.timesjobs.com/candidate/job-search.html?searchType=personalizedSearch&from=submit&txtKeywords={q}&txtLocation={loc}",
-#         }
-#         if is_middle_east:
-#             region_links["bayt"] = f"https://www.bayt.com/en/international/jobs/{q_slug}-jobs/?filters[location]={loc}"
-#             region_links["gulftalent"] = f"https://www.gulftalent.com/jobs/search?search_keyword={q}&location={loc}"
-#             region_links["naukrigulf"] = f"https://www.naukrigulf.com/{q_slug}-jobs-in-{loc_slug}"
-
-#         links[label] = region_links
-#     return links
-
-
-# def fetch_jobspy_jobs(
-#     keywords: str = SEARCH_KEYWORDS,
-#     targets: Optional[List[Dict[str, str]]] = None,
-#     limit_per_region: int = 10,
-# ) -> List[dict]:
-#     """Best-effort fetch from LinkedIn, Indeed, and Naukri across India & Middle East."""
-#     if scrape_jobs is None:
-#         print("[SKIP] python-jobspy not installed. Run: !pip install -q python-jobspy")
-#         return []
-
-#     out: List[dict] = []
-#     for target in (targets or SEARCH_TARGETS):
-#         loc = target["location"]
-#         country_indeed = target.get("country_indeed", "India")
-#         sites = ["linkedin", "indeed", "naukri"] if loc.lower() == "india" else ["linkedin", "indeed"]
-#         try:
-#             df = scrape_jobs(
-#                 site_name=sites,
-#                 search_term=keywords,
-#                 location=loc,
-#                 results_wanted=limit_per_region,
-#                 hours_old=168,
-#                 country_indeed=country_indeed,
-#                 linkedin_fetch_description=False,
-#             )
-#             if df is None or df.empty:
-#                 continue
-#             for _, row in df.iterrows():
-#                 emails = row.get("emails")
-#                 raw_email = ""
-#                 if isinstance(emails, list) and emails:
-#                     raw_email = str(emails[0])
-#                 elif isinstance(emails, str):
-#                     raw_email = emails
-#                 out.append(
-#                     _normalize_job(
-#                         source=f"{row.get('site') or 'jobspy'}:{target['label']}",
-#                         title=str(row.get("title") or ""),
-#                         company=str(row.get("company") or ""),
-#                         url=str(row.get("job_url") or ""),
-#                         description=str(row.get("description") or ""),
-#                         location=str(row.get("location") or loc),
-#                         raw_email=raw_email,
-#                     )
-#                 )
-#         except Exception as e:
-#             print(f"[WARN] JobSpy ({target['label']}) blocked or failed: {e}")
-#     return out
-
-
-# def fetch_timesjobs_jobs(
-#     keywords: str = SEARCH_KEYWORDS,
-#     location: str = "India",
-#     limit: int = 15,
-# ) -> List[dict]:
-#     """Best-effort HTML search fetch from TimesJobs."""
-#     if BeautifulSoup is None:
-#         print("[SKIP] beautifulsoup4 not installed. Run: !pip install -q beautifulsoup4")
-#         return []
-
-#     url = "https://www.timesjobs.com/candidate/job-search.html"
-#     params = {
-#         "searchType": "personalizedSearch",
-#         "from": "submit",
-#         "txtKeywords": keywords,
-#         "txtLocation": location,
-#     }
-#     headers = {
-#         "User-Agent": (
-#             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-#             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-#         )
-#     }
-#     out: List[dict] = []
-#     try:
-#         r = requests.get(url, params=params, headers=headers, timeout=20)
-#         r.raise_for_status()
-#         soup = BeautifulSoup(r.text, "html.parser")
-#         cards = soup.select("li.clearfix.job-bx")[:limit]
-#         for card in cards:
-#             title_el = card.select_one("h2 a")
-#             company_el = card.select_one("h3.joblist-comp-name")
-#             loc_el = card.select_one("ul.top-jd-dtl li span")
-#             desc_el = card.select_one("ul.list-job-dtl li")
-#             title = title_el.get_text(" ", strip=True) if title_el else ""
-#             link = title_el.get("href", "").strip() if title_el else ""
-#             company = company_el.get_text(" ", strip=True) if company_el else ""
-#             loc = loc_el.get_text(" ", strip=True) if loc_el else location
-#             desc = desc_el.get_text(" ", strip=True) if desc_el else ""
-#             if title and link:
-#                 out.append(_normalize_job("timesjobs", title, company, link, desc, loc))
-#     except Exception as e:
-#         print(f"[WARN] TimesJobs fetch blocked or failed: {e}")
-#     return out
-
-
-# def fetch_arbeitnow_jobs(limit: int = 25) -> List[dict]:
-#     r = requests.get("https://www.arbeitnow.com/api/job-board-api", timeout=20)
-#     r.raise_for_status()
-#     rows = r.json().get("data", [])[:limit]
-#     return [
-#         _normalize_job(
-#             "arbeitnow",
-#             j.get("title"),
-#             j.get("company_name"),
-#             j.get("url"),
-#             j.get("description", ""),
-#             j.get("location", ""),
-#             slug=j.get("slug", ""),
-#         )
-#         for j in rows
-#     ]
-
-
-# def fetch_remotive_jobs(limit: int = 25) -> List[dict]:
-#     r = requests.get("https://remotive.com/api/remote-jobs", timeout=20)
-#     r.raise_for_status()
-#     items = r.json().get("jobs", [])[:limit]
-#     return [
-#         _normalize_job(
-#             "remotive",
-#             j.get("title"),
-#             j.get("company_name"),
-#             j.get("url"),
-#             j.get("description", ""),
-#             j.get("candidate_required_location", ""),
-#         )
-#         for j in items
-#     ]
-
-
-# def fetch_remoteok_jobs(limit: int = 25) -> List[dict]:
-#     r = requests.get(
-#         "https://remoteok.com/api",
-#         headers={"User-Agent": "Mozilla/5.0"},
-#         timeout=20,
-#     )
-#     r.raise_for_status()
-#     rows = [x for x in r.json() if isinstance(x, dict) and x.get("position")][:limit]
-#     return [
-#         _normalize_job(
-#             "remoteok",
-#             j.get("position"),
-#             j.get("company"),
-#             j.get("url") or j.get("apply_url", ""),
-#             j.get("description", ""),
-#             j.get("location", ""),
-#             slug=j.get("slug", ""),
-#         )
-#         for j in rows
-#     ]
-
-
-# def fetch_himalayas_jobs(limit: int = 20) -> List[dict]:
-#     capped = max(1, min(limit, 20))
-#     r = requests.get(f"https://himalayas.app/jobs/api?limit={capped}", timeout=20)
-#     r.raise_for_status()
-#     rows = r.json().get("jobs", [])[:capped]
-#     return [
-#         _normalize_job(
-#             "himalayas",
-#             j.get("title"),
-#             j.get("companyName"),
-#             j.get("applicationLink") or j.get("guid", ""),
-#             j.get("description", ""),
-#             ", ".join(j.get("locationRestrictions") or []),
-#         )
-#         for j in rows
-#     ]
-
-
-# def fetch_rss_jobs(feeds: List[str], per_feed: int = 20) -> List[dict]:
-#     out: List[dict] = []
-#     for feed_url in feeds:
-#         try:
-#             r = requests.get(feed_url, timeout=20)
-#             r.raise_for_status()
-#             root = ET.fromstring(r.content)
-#             for item in root.findall(".//item")[:per_feed]:
-#                 title = (item.findtext("title") or "").strip()
-#                 link = (item.findtext("link") or "").strip()
-#                 desc = (item.findtext("description") or "").strip()
-#                 out.append(_normalize_job("rss", title, "RSS Source", link, desc))
-#         except Exception as e:
-#             print(f"[WARN] RSS failed ({feed_url}): {e}")
-#     return out
-
-
-# def fetch_ats_jobs(targets: Dict[str, List[str]], per_board: int = 25) -> List[dict]:
-#     out: List[dict] = []
-#     for token in targets.get("greenhouse", []):
-#         try:
-#             r = requests.get(
-#                 f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true",
-#                 timeout=20,
-#             )
-#             r.raise_for_status()
-#             for j in r.json().get("jobs", [])[:per_board]:
-#                 loc = (j.get("location") or {}).get("name", "")
-#                 out.append(_normalize_job(f"greenhouse:{token}", j.get("title"), token, j.get("absolute_url"), j.get("content", ""), loc))
-#         except Exception as e:
-#             print(f"[WARN] Greenhouse {token} failed: {e}")
-
-#     for token in targets.get("lever", []):
-#         try:
-#             r = requests.get(f"https://api.lever.co/v0/postings/{token}?mode=json", timeout=20)
-#             r.raise_for_status()
-#             for j in r.json()[:per_board]:
-#                 loc = (j.get("categories") or {}).get("location", "")
-#                 out.append(_normalize_job(f"lever:{token}", j.get("text"), token, j.get("hostedUrl"), j.get("descriptionPlain", ""), loc))
-#         except Exception as e:
-#             print(f"[WARN] Lever {token} failed: {e}")
-
-#     for token in targets.get("ashby", []):
-#         try:
-#             r = requests.get(f"https://api.ashbyhq.com/posting-api/job-board/{token}", timeout=20)
-#             r.raise_for_status()
-#             for j in r.json().get("jobs", [])[:per_board]:
-#                 out.append(_normalize_job(f"ashby:{token}", j.get("title"), token, j.get("jobUrl"), j.get("descriptionPlain", ""), j.get("location", "")))
-#         except Exception as e:
-#             print(f"[WARN] Ashby {token} failed: {e}")
-#     return out
-
-
-# def store_job_record(job: dict, root_dir: Optional[str] = None) -> str:
-#     folder = get_job_folder(job, root_dir=root_dir)
-#     fp = job.get("fingerprint") or _job_fingerprint(job)
-#     country, state = parse_country_state(job.get("location", ""))
-#     category = classify_job_category(job)
-#     job["country"] = country
-#     job["state"] = state
-#     job["job_category"] = category
-#     job["folder_path"] = folder
-
-#     record_path = os.path.join(folder, f"job_{fp[:12]}.json")
-#     with open(record_path, "w", encoding="utf-8") as f:
-#         json.dump(job, f, indent=2, ensure_ascii=False)
-#     return record_path
-
-
-# def route_present_pipeline_files(
-#     jobs: List[dict],
-#     source_dirs: Tuple[str, ...] = ("/content", PIPELINE_BASE_DIR),
-#     move_files: bool = False,
-# ) -> Dict[str, List[str]]:
-#     if not ask_permission(
-#         "Route present pipeline files into Country/State/Category folders",
-#         f"Mode: {'MOVE' if move_files else 'COPY'} | Jobs: {len(jobs)}",
-#         "route_present_files",
-#     ):
-#         return {}
-
-#     routed: Dict[str, List[str]] = {}
-#     candidate_files: List[str] = []
-#     for d in source_dirs:
-#         if not os.path.isdir(d):
-#             continue
-#         for entry in os.listdir(d):
-#             full = os.path.join(d, entry)
-#             if os.path.isfile(full) and (
-#                 entry.startswith("cv_")
-#                 or entry in (
-#                     "approval_queue.json",
-#                     "notifications_log.json",
-#                     "seen_urls.json",
-#                     "master_cv.txt",
-#                     "portal_search_links.json",
-#                 )
-#             ):
-#                 candidate_files.append(full)
-
-#     for job in jobs:
-#         folder = job.get("folder_path") or get_job_folder(job)
-#         slug = _safe_folder_name(job.get("slug") or job.get("title", "role"), "role").lower()
-#         routed.setdefault(folder, [])
-
-#         for src in candidate_files:
-#             base = os.path.basename(src).lower()
-#             is_shared_meta = base in (
-#                 "approval_queue.json",
-#                 "notifications_log.json",
-#                 "seen_urls.json",
-#                 "master_cv.txt",
-#                 "portal_search_links.json",
-#             )
-#             is_role_artifact = base.startswith("cv_") and slug[:12] in base
-#             if not (is_shared_meta or is_role_artifact):
-#                 continue
-
-#             dst = os.path.join(folder, os.path.basename(src))
-#             if os.path.abspath(src) == os.path.abspath(dst):
-#                 continue
-#             if move_files:
-#                 shutil.move(src, dst)
-#             else:
-#                 shutil.copy2(src, dst)
-#             routed[folder].append(dst)
-
-#     return routed
-
-
-# def fetch_global_jobs(
-#     per_source_limit: int = 10,
-#     total_limit: int = 50,
-#     seen_hashes: Optional[Set[str]] = None,
-#     route_files: bool = True,
-# ) -> List[dict]:
-#     seen = set(seen_hashes or set())
-#     combined: List[dict] = []
-
-#     if ask_permission(
-#         "Save direct search URLs (India + Middle East: LinkedIn, Indeed, Naukri, TimesJobs, Bayt, GulfTalent, Naukrigulf)",
-#         f"Keywords: {SEARCH_KEYWORDS} | Regions: {[t['label'] for t in SEARCH_TARGETS]}",
-#         "save_portal_search_links",
-#     ):
-#         links = build_portal_search_links(SEARCH_KEYWORDS, SEARCH_TARGETS)
-#         out_root = ORGANIZED_JOBS_ROOT if os.path.exists(PIPELINE_BASE_DIR) else LOCAL_FALLBACK_ROOT
-#         os.makedirs(out_root, exist_ok=True)
-#         links_path = os.path.join(out_root, "portal_search_links.json")
-#         with open(links_path, "w", encoding="utf-8") as f:
-#             json.dump(links, f, indent=2)
-#         print(f"-> Saved portal search links: {links_path}")
-
-#     dedupe_enabled = ask_permission(
-#         "Deduplicate jobs by URL/title+company fingerprint",
-#         f"Existing seen hashes: {len(seen)}",
-#         "dedupe_jobs",
-#     )
-#     categorize_enabled = ask_permission(
-#         "Categorize jobs into Country/State/Category folders",
-#         f"Root: {ORGANIZED_JOBS_ROOT if os.path.exists(PIPELINE_BASE_DIR) else LOCAL_FALLBACK_ROOT}",
-#         "categorize_job_folders",
-#     )
-
-#     sources = [
-#         ("fetch_linkedin_indeed_naukri", "LinkedIn + Indeed + Naukri (India + Middle East)", lambda: fetch_jobspy_jobs(SEARCH_KEYWORDS, SEARCH_TARGETS, per_source_limit)),
-#         ("fetch_timesjobs", "TimesJobs", lambda: fetch_timesjobs_jobs(SEARCH_KEYWORDS, "India", per_source_limit)),
-#         ("fetch_arbeitnow", "Arbeitnow", lambda: fetch_arbeitnow_jobs(limit=per_source_limit)),
-#         ("fetch_remotive", "Remotive", lambda: fetch_remotive_jobs(per_source_limit)),
-#         ("fetch_remoteok", "RemoteOK", lambda: fetch_remoteok_jobs(per_source_limit)),
-#         ("fetch_himalayas", "Himalayas", lambda: fetch_himalayas_jobs(per_source_limit)),
-#         ("fetch_rss_feeds", "RSS Feeds", lambda: fetch_rss_jobs(RSS_FEEDS, per_source_limit)),
-#         ("fetch_ats_boards", "ATS Boards", lambda: fetch_ats_jobs(ATS_TARGETS, per_source_limit)),
-#     ]
-
-#     for flag, label, fn in sources:
-#         if not ask_permission(f"Fetch jobs from {label}", f"Per-source limit: {per_source_limit}", flag):
-#             continue
-#         try:
-#             batch = fn()
-#             print(f"-> {label}: fetched {len(batch)}")
-#             for job in batch:
-#                 fp = _job_fingerprint(job)
-#                 if dedupe_enabled and fp in seen:
-#                     continue
-#                 seen.add(fp)
-#                 job["fingerprint"] = fp
-#                 if categorize_enabled:
-#                     store_job_record(job)
-#                 combined.append(job)
-#                 if len(combined) >= total_limit:
-#                     if route_files and categorize_enabled:
-#                         route_present_pipeline_files(combined, move_files=False)
-#                     return combined
-#         except Exception as e:
-#             print(f"[WARN] {label} failed: {e}")
-
-#     if route_files and categorize_enabled and combined:
-#         route_present_pipeline_files(combined, move_files=False)
-
-#     return combined
+import hashlib
+import json
+import os
+import re
+import shutil
+import urllib.parse
+import xml.etree.ElementTree as ET
+from typing import Dict, List, Optional, Set, Tuple
+import requests
+
+# Optional imports for JobSpy & HTML parsing
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None
+
+try:
+    from jobspy import scrape_jobs
+except ImportError:
+    scrape_jobs = None
+
+# Add these keys to your STEP_FLAGS dict (keep INTERACTIVE_PERMISSIONS = False in Colab):
+STEP_FLAGS.update({
+    "fetch_arbeitnow": True,
+    "fetch_remotive": True,
+    "fetch_remoteok": True,
+    "fetch_himalayas": True,
+    "fetch_rss_feeds": True,
+    "fetch_ats_boards": False,
+    "fetch_linkedin_indeed_naukri": True,  # India + Middle East via python-jobspy
+    "fetch_timesjobs": True,               # best-effort HTML search parser
+    "save_portal_search_links": True,      # includes Bayt, GulfTalent & Naukrigulf
+    "dedupe_jobs": True,
+    "categorize_job_folders": True,
+    "route_present_files": True,
+})
+
+PIPELINE_BASE_DIR = PIPELINE_DIR
+PIPELINE_BASE_DIR = "/content/drive/MyDrive/job_pipeline"
+ORGANIZED_JOBS_ROOT = os.path.join(PIPELINE_BASE_DIR, "jobs_by_region_category")
+LOCAL_FALLBACK_ROOT = "/content/jobs_by_region_category"
+
+SEARCH_KEYWORDS = "AI Machine Learning Computer Vision Python Research"
+
+# Multi-region search targets passed to JobSpy and portal link generators
+SEARCH_TARGETS: List[Dict[str, str]] = [
+    {"label": "India", "location": "India", "country_indeed": "India"},
+    {"label": "UAE", "location": "United Arab Emirates", "country_indeed": "United Arab Emirates"},
+    {"label": "Saudi_Arabia", "location": "Saudi Arabia", "country_indeed": "Saudi Arabia"},
+    {"label": "Qatar", "location": "Qatar", "country_indeed": "Qatar"},
+]
+
+ATS_TARGETS: Dict[str, List[str]] = {
+    "greenhouse": [],  # e.g. ["stripe", "anthropic"]
+    "lever": [],       # e.g. ["figma"]
+    "ashby": [],       # e.g. ["openai"]
+}
+
+RSS_FEEDS: List[str] = [
+    # Add verified RSS/Atom job feed URLs here
+]
+
+US_STATES: Dict[str, str] = {
+    "al": "Alabama", "alabama": "Alabama", "ak": "Alaska", "alaska": "Alaska",
+    "az": "Arizona", "arizona": "Arizona", "ar": "Arkansas", "arkansas": "Arkansas",
+    "ca": "California", "california": "California", "co": "Colorado", "colorado": "Colorado",
+    "ct": "Connecticut", "connecticut": "Connecticut", "de": "Delaware", "delaware": "Delaware",
+    "fl": "Florida", "florida": "Florida", "ga": "Georgia", "georgia": "Georgia",
+    "hi": "Hawaii", "hawaii": "Hawaii", "id": "Idaho", "idaho": "Idaho",
+    "il": "Illinois", "illinois": "Illinois", "in": "Indiana", "indiana": "Indiana",
+    "ia": "Iowa", "iowa": "Iowa", "ks": "Kansas", "kansas": "Kansas",
+    "ky": "Kentucky", "kentucky": "Kentucky", "la": "Louisiana", "louisiana": "Louisiana",
+    "me": "Maine", "maine": "Maine", "md": "Maryland", "maryland": "Maryland",
+    "ma": "Massachusetts", "massachusetts": "Massachusetts", "mi": "Michigan", "michigan": "Michigan",
+    "mn": "Minnesota", "minnesota": "Minnesota", "ms": "Mississippi", "mississippi": "Mississippi",
+    "mo": "Missouri", "missouri": "Missouri", "mt": "Montana", "montana": "Montana",
+    "ne": "Nebraska", "nebraska": "Nebraska", "nv": "Nevada", "nevada": "Nevada",
+    "nh": "New_Hampshire", "new hampshire": "New_Hampshire", "nj": "New_Jersey", "new jersey": "New_Jersey",
+    "nm": "New_Mexico", "new mexico": "New_Mexico", "ny": "New_York", "new york": "New_York",
+    "nc": "North_Carolina", "north carolina": "North_Carolina", "nd": "North_Dakota", "north dakota": "North_Dakota",
+    "oh": "Ohio", "ohio": "Ohio", "ok": "Oklahoma", "oklahoma": "Oklahoma",
+    "or": "Oregon", "oregon": "Oregon", "pa": "Pennsylvania", "pennsylvania": "Pennsylvania",
+    "ri": "Rhode_Island", "rhode island": "Rhode_Island", "sc": "South_Carolina", "south carolina": "South_Carolina",
+    "sd": "South_Dakota", "south dakota": "South_Dakota", "tn": "Tennessee", "tennessee": "Tennessee",
+    "tx": "Texas", "texas": "Texas", "ut": "Utah", "utah": "Utah",
+    "vt": "Vermont", "vermont": "Vermont", "va": "Virginia", "virginia": "Virginia",
+    "wa": "Washington", "washington": "Washington", "wv": "West_Virginia", "west virginia": "West_Virginia",
+    "wi": "Wisconsin", "wisconsin": "Wisconsin", "wy": "Wyoming", "wyoming": "Wyoming",
+}
+
+COUNTRY_STATES: Dict[str, Dict[str, str]] = {
+    "India": {
+        "gujarat": "Gujarat", "ahmedabad": "Gujarat", "vadodara": "Gujarat",
+        "maharashtra": "Maharashtra", "mumbai": "Maharashtra", "pune": "Maharashtra",
+        "karnataka": "Karnataka", "bengaluru": "Karnataka", "bangalore": "Karnataka",
+        "telangana": "Telangana", "hyderabad": "Telangana", "tamil nadu": "Tamil_Nadu",
+        "chennai": "Tamil_Nadu", "delhi": "Delhi", "new delhi": "Delhi",
+        "uttar pradesh": "Uttar_Pradesh", "noida": "Uttar_Pradesh",
+        "west bengal": "West_Bengal", "kolkata": "West_Bengal",
+    },
+    "United_Arab_Emirates": {
+        "dubai": "Dubai", "abu dhabi": "Abu_Dhabi", "sharjah": "Sharjah",
+        "ajman": "Ajman", "ras al khaimah": "Ras_Al_Khaimah", "fujairah": "Fujairah",
+        "umm al quwain": "Umm_Al_Quwain", "al ain": "Abu_Dhabi",
+    },
+    "Saudi_Arabia": {
+        "riyadh": "Riyadh", "jeddah": "Makkah", "makkah": "Makkah", "mecca": "Makkah",
+        "dammam": "Eastern_Province", "khobar": "Eastern_Province", "dhahran": "Eastern_Province",
+        "al khobar": "Eastern_Province", "medina": "Madinah", "madinah": "Madinah",
+        "neom": "Tabuk", "tabuk": "Tabuk",
+    },
+    "Qatar": {
+        "doha": "Doha", "al rayyan": "Al_Rayyan", "al wakrah": "Al_Wakrah",
+        "lusail": "Al_Daayen",
+    },
+    "Oman": {
+        "muscat": "Muscat", "salalah": "Dhofar", "sohar": "Al_Batinah_North",
+    },
+    "Kuwait": {
+        "kuwait city": "Al_Asimah", "hawalli": "Hawalli", "ahmadi": "Al_Ahmadi",
+    },
+    "Bahrain": {
+        "manama": "Capital_Governorate", "muharraq": "Muharraq", "riffa": "Southern_Governorate",
+    },
+    "Jordan": {
+        "amman": "Amman", "irbid": "Irbid", "zarqa": "Zarqa", "aqaba": "Aqaba",
+    },
+    "Germany": {
+        "berlin": "Berlin", "bavaria": "Bavaria", "bayern": "Bavaria", "munich": "Bavaria",
+        "hamburg": "Hamburg", "hesse": "Hesse", "hessen": "Hesse", "frankfurt": "Hesse",
+        "baden-wurttemberg": "Baden_Wurttemberg", "stuttgart": "Baden_Wurttemberg",
+    },
+    "United_Kingdom": {
+        "london": "Greater_London", "england": "England", "scotland": "Scotland",
+        "wales": "Wales", "manchester": "Greater_Manchester",
+    },
+    "Canada": {
+        "ontario": "Ontario", "toronto": "Ontario", "british columbia": "British_Columbia",
+        "vancouver": "British_Columbia", "quebec": "Quebec", "montreal": "Quebec",
+    },
+    "Australia": {
+        "new south wales": "New_South_Wales", "sydney": "New_South_Wales",
+        "victoria": "Victoria", "melbourne": "Victoria",
+    },
+}
+
+COUNTRY_ALIASES: Dict[str, str] = {
+    "usa": "United_States", "us": "United_States", "united states": "United_States",
+    "uk": "United_Kingdom", "u.k.": "United_Kingdom", "united kingdom": "United_Kingdom",
+    "india": "India",
+    "uae": "United_Arab_Emirates", "u.a.e.": "United_Arab_Emirates",
+    "united arab emirates": "United_Arab_Emirates", "dubai": "United_Arab_Emirates",
+    "abu dhabi": "United_Arab_Emirates",
+    "saudi arabia": "Saudi_Arabia", "ksa": "Saudi_Arabia", "riyadh": "Saudi_Arabia",
+    "jeddah": "Saudi_Arabia",
+    "qatar": "Qatar", "doha": "Qatar",
+    "oman": "Oman", "muscat": "Oman",
+    "kuwait": "Kuwait",
+    "bahrain": "Bahrain", "manama": "Bahrain",
+    "jordan": "Jordan", "amman": "Jordan",
+    "germany": "Germany", "canada": "Canada", "australia": "Australia",
+    "france": "France", "netherlands": "Netherlands", "switzerland": "Switzerland",
+    "singapore": "Singapore", "japan": "Japan", "ireland": "Ireland", "spain": "Spain",
+}
+
+JOB_CATEGORY_RULES: List[Tuple[str, Tuple[str, ...]]] = [
+    ("AI_ML_Research", ("machine learning", "deep learning", "computer vision", "nlp", "llm", "ai ", "artificial intelligence", "volumetric", "research scientist")),
+    ("Data_Science_Analytics", ("data scientist", "data engineer", "analytics", "bi ", "sql", "warehouse", "etl")),
+    ("Software_Engineering", ("software engineer", "backend", "frontend", "full stack", "fullstack", "golang", "rust", "python", "java", "c++", "developer")),
+    ("Cloud_DevOps_SRE", ("devops", "sre", "site reliability", "kubernetes", "docker", "terraform", "aws", "gcp", "azure", "infrastructure")),
+    ("Product_Project_Management", ("project manager", "product manager", "program manager", "scrum", "delivery lead", "operations manager")),
+    ("Security_Compliance", ("security", "cybersecurity", "soc", "appsec", "infosec", "compliance")),
+    ("Design_UX", ("designer", "ux", "ui", "product design", "figma")),
+    ("Academia_Faculty", ("professor", "lecturer", "faculty", "postdoc", "academic", "instructor")),
+]
+
+
+def _safe_folder_name(value: str, fallback: str = "Unspecified") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (value or "").strip()).strip("_.")
+    return cleaned[:60] or fallback
+
+
+def parse_country_state(location: str) -> Tuple[str, str]:
+    raw = (location or "").strip()
+    low = raw.lower()
+
+    if not raw or any(k in low for k in ("worldwide", "anywhere", "global")):
+        return "Remote_Global", "Worldwide"
+
+    if "remote" in low and "," not in low and not any(c in low for c in COUNTRY_ALIASES):
+        return "Remote_Global", "Remote_Unspecified"
+
+    for alias, country in COUNTRY_ALIASES.items():
+        if re.search(rf"\b{re.escape(alias)}\b", low):
+            state_map = COUNTRY_STATES.get(country, {})
+            for token, state in state_map.items():
+                if token in low:
+                    return country, state
+            return country, "State_Unspecified"
+
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    for part in reversed(parts):
+        p_low = part.lower()
+        if p_low in US_STATES:
+            return "United_States", US_STATES[p_low]
+        for alias, country in COUNTRY_ALIASES.items():
+            if alias in p_low:
+                return country, "State_Unspecified"
+
+    if parts:
+        return "Other_Countries", _safe_folder_name(parts[-1], "State_Unspecified")
+    return "Unknown_Country", "State_Unspecified"
+
+
+def classify_job_category(job: dict) -> str:
+    haystack = f" {job.get('title', '')} {job.get('description', '')[:1200]} ".lower()
+    for category, keywords in JOB_CATEGORY_RULES:
+        if any(kw in haystack for kw in keywords):
+            return category
+    return "General_Other"
+
+
+def get_job_folder(job: dict, root_dir: Optional[str] = None) -> str:
+    base = root_dir or (ORGANIZED_JOBS_ROOT if os.path.exists(PIPELINE_BASE_DIR) else LOCAL_FALLBACK_ROOT)
+    country, state = parse_country_state(job.get("location", ""))
+    category = classify_job_category(job)
+    folder = os.path.join(
+        base,
+        _safe_folder_name(country, "Unknown_Country"),
+        _safe_folder_name(state, "State_Unspecified"),
+        _safe_folder_name(category, "General_Other"),
+    )
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def _normalize_job(
+    source: str,
+    title: str,
+    company: str,
+    url: str,
+    description: str = "",
+    location: str = "",
+    raw_email: str = "",
+    slug: str = "",
+) -> dict:
+    return {
+        "source": source,
+        "title": (title or "Unknown Role").strip(),
+        "company_name": (company or "Unknown Company").strip(),
+        "url": (url or "").strip(),
+        "description": description or "",
+        "location": (location or "").strip(),
+        "email": (raw_email or "").strip(),
+        "slug": (slug or title or "role").strip(),
+    }
+
+
+def _job_fingerprint(job: dict) -> str:
+    key = (job.get("url") or f"{job.get('title')}|{job.get('company_name')}").lower().strip()
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def build_portal_search_links(keywords: str, targets: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
+    """Build direct search URLs for India and Middle East portals."""
+    q = urllib.parse.quote_plus(keywords)
+    q_slug = re.sub(r"[^a-z0-9]+", "-", keywords.lower()).strip("-")
+    links: Dict[str, Dict[str, str]] = {}
+
+    for t in targets:
+        label = t["label"]
+        loc_raw = t["location"]
+        loc = urllib.parse.quote_plus(loc_raw)
+        loc_slug = re.sub(r"[^a-z0-9]+", "-", loc_raw.lower()).strip("-")
+        is_middle_east = label in ("UAE", "Saudi_Arabia", "Qatar", "Oman", "Kuwait", "Bahrain", "Jordan")
+
+        region_links = {
+            "linkedin": f"https://www.linkedin.com/jobs/search/?keywords={q}&location={loc}",
+            "indeed": f"https://www.indeed.com/jobs?q={q}&l={loc}" if is_middle_east else f"https://in.indeed.com/jobs?q={q}&l={loc}",
+            "naukri": f"https://www.naukri.com/{q_slug}-jobs-in-{loc_slug}",
+            "timesjobs": f"https://www.timesjobs.com/candidate/job-search.html?searchType=personalizedSearch&from=submit&txtKeywords={q}&txtLocation={loc}",
+        }
+        if is_middle_east:
+            region_links["bayt"] = f"https://www.bayt.com/en/international/jobs/{q_slug}-jobs/?filters[location]={loc}"
+            region_links["gulftalent"] = f"https://www.gulftalent.com/jobs/search?search_keyword={q}&location={loc}"
+            region_links["naukrigulf"] = f"https://www.naukrigulf.com/{q_slug}-jobs-in-{loc_slug}"
+
+        links[label] = region_links
+    return links
+
+
+def fetch_jobspy_jobs(
+    keywords: str = SEARCH_KEYWORDS,
+    targets: Optional[List[Dict[str, str]]] = None,
+    limit_per_region: int = 10,
+) -> List[dict]:
+    """Best-effort fetch from LinkedIn, Indeed, and Naukri across India & Middle East."""
+    if scrape_jobs is None:
+        print("[SKIP] python-jobspy not installed. Run: !pip install -q python-jobspy")
+        return []
+
+    out: List[dict] = []
+    for target in (targets or SEARCH_TARGETS):
+        loc = target["location"]
+        country_indeed = target.get("country_indeed", "India")
+        sites = ["linkedin", "indeed", "naukri"] if loc.lower() == "india" else ["linkedin", "indeed"]
+        try:
+            df = scrape_jobs(
+                site_name=sites,
+                search_term=keywords,
+                location=loc,
+                results_wanted=limit_per_region,
+                hours_old=168,
+                country_indeed=country_indeed,
+                linkedin_fetch_description=False,
+            )
+            if df is None or df.empty:
+                continue
+            for _, row in df.iterrows():
+                emails = row.get("emails")
+                raw_email = ""
+                if isinstance(emails, list) and emails:
+                    raw_email = str(emails[0])
+                elif isinstance(emails, str):
+                    raw_email = emails
+                out.append(
+                    _normalize_job(
+                        source=f"{row.get('site') or 'jobspy'}:{target['label']}",
+                        title=str(row.get("title") or ""),
+                        company=str(row.get("company") or ""),
+                        url=str(row.get("job_url") or ""),
+                        description=str(row.get("description") or ""),
+                        location=str(row.get("location") or loc),
+                        raw_email=raw_email,
+                    )
+                )
+        except Exception as e:
+            print(f"[WARN] JobSpy ({target['label']}) blocked or failed: {e}")
+    return out
+
+
+def fetch_timesjobs_jobs(
+    keywords: str = SEARCH_KEYWORDS,
+    location: str = "India",
+    limit: int = 15,
+) -> List[dict]:
+    """Best-effort HTML search fetch from TimesJobs."""
+    if BeautifulSoup is None:
+        print("[SKIP] beautifulsoup4 not installed. Run: !pip install -q beautifulsoup4")
+        return []
+
+    url = "https://www.timesjobs.com/candidate/job-search.html"
+    params = {
+        "searchType": "personalizedSearch",
+        "from": "submit",
+        "txtKeywords": keywords,
+        "txtLocation": location,
+    }
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        )
+    }
+    out: List[dict] = []
+    try:
+        r = requests.get(url, params=params, headers=headers, timeout=20)
+        r.raise_for_status()
+        soup = BeautifulSoup(r.text, "html.parser")
+        cards = soup.select("li.clearfix.job-bx")[:limit]
+        for card in cards:
+            title_el = card.select_one("h2 a")
+            company_el = card.select_one("h3.joblist-comp-name")
+            loc_el = card.select_one("ul.top-jd-dtl li span")
+            desc_el = card.select_one("ul.list-job-dtl li")
+            title = title_el.get_text(" ", strip=True) if title_el else ""
+            link = title_el.get("href", "").strip() if title_el else ""
+            company = company_el.get_text(" ", strip=True) if company_el else ""
+            loc = loc_el.get_text(" ", strip=True) if loc_el else location
+            desc = desc_el.get_text(" ", strip=True) if desc_el else ""
+            if title and link:
+                out.append(_normalize_job("timesjobs", title, company, link, desc, loc))
+    except Exception as e:
+        print(f"[WARN] TimesJobs fetch blocked or failed: {e}")
+    return out
+
+
+def fetch_arbeitnow_jobs(limit: int = 25) -> List[dict]:
+    r = requests.get("https://www.arbeitnow.com/api/job-board-api", timeout=20)
+    r.raise_for_status()
+    rows = r.json().get("data", [])[:limit]
+    return [
+        _normalize_job(
+            "arbeitnow",
+            j.get("title"),
+            j.get("company_name"),
+            j.get("url"),
+            j.get("description", ""),
+            j.get("location", ""),
+            slug=j.get("slug", ""),
+        )
+        for j in rows
+    ]
+
+
+def fetch_remotive_jobs(limit: int = 25) -> List[dict]:
+    r = requests.get("https://remotive.com/api/remote-jobs", timeout=20)
+    r.raise_for_status()
+    items = r.json().get("jobs", [])[:limit]
+    return [
+        _normalize_job(
+            "remotive",
+            j.get("title"),
+            j.get("company_name"),
+            j.get("url"),
+            j.get("description", ""),
+            j.get("candidate_required_location", ""),
+        )
+        for j in items
+    ]
+
+
+def fetch_remoteok_jobs(limit: int = 25) -> List[dict]:
+    r = requests.get(
+        "https://remoteok.com/api",
+        headers={"User-Agent": "Mozilla/5.0"},
+        timeout=20,
+    )
+    r.raise_for_status()
+    rows = [x for x in r.json() if isinstance(x, dict) and x.get("position")][:limit]
+    return [
+        _normalize_job(
+            "remoteok",
+            j.get("position"),
+            j.get("company"),
+            j.get("url") or j.get("apply_url", ""),
+            j.get("description", ""),
+            j.get("location", ""),
+            slug=j.get("slug", ""),
+        )
+        for j in rows
+    ]
+
+
+def fetch_himalayas_jobs(limit: int = 20) -> List[dict]:
+    capped = max(1, min(limit, 20))
+    r = requests.get(f"https://himalayas.app/jobs/api?limit={capped}", timeout=20)
+    r.raise_for_status()
+    rows = r.json().get("jobs", [])[:capped]
+    return [
+        _normalize_job(
+            "himalayas",
+            j.get("title"),
+            j.get("companyName"),
+            j.get("applicationLink") or j.get("guid", ""),
+            j.get("description", ""),
+            ", ".join(j.get("locationRestrictions") or []),
+        )
+        for j in rows
+    ]
+
+
+def fetch_rss_jobs(feeds: List[str], per_feed: int = 20) -> List[dict]:
+    out: List[dict] = []
+    for feed_url in feeds:
+        try:
+            r = requests.get(feed_url, timeout=20)
+            r.raise_for_status()
+            root = ET.fromstring(r.content)
+            for item in root.findall(".//item")[:per_feed]:
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                desc = (item.findtext("description") or "").strip()
+                out.append(_normalize_job("rss", title, "RSS Source", link, desc))
+        except Exception as e:
+            print(f"[WARN] RSS failed ({feed_url}): {e}")
+    return out
+
+
+def fetch_ats_jobs(targets: Dict[str, List[str]], per_board: int = 25) -> List[dict]:
+    out: List[dict] = []
+    for token in targets.get("greenhouse", []):
+        try:
+            r = requests.get(
+                f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true",
+                timeout=20,
+            )
+            r.raise_for_status()
+            for j in r.json().get("jobs", [])[:per_board]:
+                loc = (j.get("location") or {}).get("name", "")
+                out.append(_normalize_job(f"greenhouse:{token}", j.get("title"), token, j.get("absolute_url"), j.get("content", ""), loc))
+        except Exception as e:
+            print(f"[WARN] Greenhouse {token} failed: {e}")
+
+    for token in targets.get("lever", []):
+        try:
+            r = requests.get(f"https://api.lever.co/v0/postings/{token}?mode=json", timeout=20)
+            r.raise_for_status()
+            for j in r.json()[:per_board]:
+                loc = (j.get("categories") or {}).get("location", "")
+                out.append(_normalize_job(f"lever:{token}", j.get("text"), token, j.get("hostedUrl"), j.get("descriptionPlain", ""), loc))
+        except Exception as e:
+            print(f"[WARN] Lever {token} failed: {e}")
+
+    for token in targets.get("ashby", []):
+        try:
+            r = requests.get(f"https://api.ashbyhq.com/posting-api/job-board/{token}", timeout=20)
+            r.raise_for_status()
+            for j in r.json().get("jobs", [])[:per_board]:
+                out.append(_normalize_job(f"ashby:{token}", j.get("title"), token, j.get("jobUrl"), j.get("descriptionPlain", ""), j.get("location", "")))
+        except Exception as e:
+            print(f"[WARN] Ashby {token} failed: {e}")
+    return out
+
+
+def store_job_record(job: dict, root_dir: Optional[str] = None) -> str:
+    folder = get_job_folder(job, root_dir=root_dir)
+    fp = job.get("fingerprint") or _job_fingerprint(job)
+    country, state = parse_country_state(job.get("location", ""))
+    category = classify_job_category(job)
+    job["country"] = country
+    job["state"] = state
+    job["job_category"] = category
+    job["folder_path"] = folder
+
+    record_path = os.path.join(folder, f"job_{fp[:12]}.json")
+    with open(record_path, "w", encoding="utf-8") as f:
+        json.dump(job, f, indent=2, ensure_ascii=False)
+    return record_path
+
+
+def route_present_pipeline_files(
+    jobs: List[dict],
+    source_dirs: Tuple[str, ...] = ("/content", PIPELINE_BASE_DIR),
+    move_files: bool = False,
+) -> Dict[str, List[str]]:
+    if not ask_permission(
+        "Route present pipeline files into Country/State/Category folders",
+        f"Mode: {'MOVE' if move_files else 'COPY'} | Jobs: {len(jobs)}",
+        "route_present_files",
+    ):
+        return {}
+
+    routed: Dict[str, List[str]] = {}
+    candidate_files: List[str] = []
+    for d in source_dirs:
+        if not os.path.isdir(d):
+            continue
+        for entry in os.listdir(d):
+            full = os.path.join(d, entry)
+            if os.path.isfile(full) and (
+                entry.startswith("cv_")
+                or entry in (
+                    "approval_queue.json",
+                    "notifications_log.json",
+                    "seen_urls.json",
+                    "master_cv.txt",
+                    "portal_search_links.json",
+                )
+            ):
+                candidate_files.append(full)
+
+    for job in jobs:
+        folder = job.get("folder_path") or get_job_folder(job)
+        slug = _safe_folder_name(job.get("slug") or job.get("title", "role"), "role").lower()
+        routed.setdefault(folder, [])
+
+        for src in candidate_files:
+            base = os.path.basename(src).lower()
+            is_shared_meta = base in (
+                "approval_queue.json",
+                "notifications_log.json",
+                "seen_urls.json",
+                "master_cv.txt",
+                "portal_search_links.json",
+            )
+            is_role_artifact = base.startswith("cv_") and slug[:12] in base
+            if not (is_shared_meta or is_role_artifact):
+                continue
+
+            dst = os.path.join(folder, os.path.basename(src))
+            if os.path.abspath(src) == os.path.abspath(dst):
+                continue
+            if move_files:
+                shutil.move(src, dst)
+            else:
+                shutil.copy2(src, dst)
+            routed[folder].append(dst)
+
+    return routed
+
+
+def fetch_global_jobs(
+    per_source_limit: int = 10,
+    total_limit: int = 50,
+    seen_hashes: Optional[Set[str]] = None,
+    route_files: bool = True,
+) -> List[dict]:
+    seen = set(seen_hashes or set())
+    combined: List[dict] = []
+
+    if ask_permission(
+        "Save direct search URLs (India + Middle East: LinkedIn, Indeed, Naukri, TimesJobs, Bayt, GulfTalent, Naukrigulf)",
+        f"Keywords: {SEARCH_KEYWORDS} | Regions: {[t['label'] for t in SEARCH_TARGETS]}",
+        "save_portal_search_links",
+    ):
+        links = build_portal_search_links(SEARCH_KEYWORDS, SEARCH_TARGETS)
+        out_root = ORGANIZED_JOBS_ROOT if os.path.exists(PIPELINE_BASE_DIR) else LOCAL_FALLBACK_ROOT
+        os.makedirs(out_root, exist_ok=True)
+        links_path = os.path.join(out_root, "portal_search_links.json")
+        with open(links_path, "w", encoding="utf-8") as f:
+            json.dump(links, f, indent=2)
+        print(f"-> Saved portal search links: {links_path}")
+
+    dedupe_enabled = ask_permission(
+        "Deduplicate jobs by URL/title+company fingerprint",
+        f"Existing seen hashes: {len(seen)}",
+        "dedupe_jobs",
+    )
+    categorize_enabled = ask_permission(
+        "Categorize jobs into Country/State/Category folders",
+        f"Root: {ORGANIZED_JOBS_ROOT if os.path.exists(PIPELINE_BASE_DIR) else LOCAL_FALLBACK_ROOT}",
+        "categorize_job_folders",
+    )
+
+    sources = [
+        ("fetch_linkedin_indeed_naukri", "LinkedIn + Indeed + Naukri (India + Middle East)", lambda: fetch_jobspy_jobs(SEARCH_KEYWORDS, SEARCH_TARGETS, per_source_limit)),
+        ("fetch_timesjobs", "TimesJobs", lambda: fetch_timesjobs_jobs(SEARCH_KEYWORDS, "India", per_source_limit)),
+        ("fetch_arbeitnow", "Arbeitnow", lambda: fetch_arbeitnow_jobs(limit=per_source_limit)),
+        ("fetch_remotive", "Remotive", lambda: fetch_remotive_jobs(per_source_limit)),
+        ("fetch_remoteok", "RemoteOK", lambda: fetch_remoteok_jobs(per_source_limit)),
+        ("fetch_himalayas", "Himalayas", lambda: fetch_himalayas_jobs(per_source_limit)),
+        ("fetch_rss_feeds", "RSS Feeds", lambda: fetch_rss_jobs(RSS_FEEDS, per_source_limit)),
+        ("fetch_ats_boards", "ATS Boards", lambda: fetch_ats_jobs(ATS_TARGETS, per_source_limit)),
+    ]
+
+    for flag, label, fn in sources:
+        if not ask_permission(f"Fetch jobs from {label}", f"Per-source limit: {per_source_limit}", flag):
+            continue
+        try:
+            batch = fn()
+            print(f"-> {label}: fetched {len(batch)}")
+            for job in batch:
+                fp = _job_fingerprint(job)
+                if dedupe_enabled and fp in seen:
+                    continue
+                seen.add(fp)
+                job["fingerprint"] = fp
+                if categorize_enabled:
+                    store_job_record(job)
+                combined.append(job)
+                if len(combined) >= total_limit:
+                    if route_files and categorize_enabled:
+                        route_present_pipeline_files(combined, move_files=False)
+                    return combined
+        except Exception as e:
+            print(f"[WARN] {label} failed: {e}")
+
+    if route_files and categorize_enabled and combined:
+        route_present_pipeline_files(combined, move_files=False)
+
+    return combined
 
 
 
