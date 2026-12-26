@@ -1,1025 +1,1025 @@
-# import os
-# import re
-# import json
-# import time
-# import random
-# import shutil
-# import hashlib
-# import smtplib
-# import xml.etree.ElementTree as ET
-# import requests
-# from email.message import EmailMessage
-# from typing import Dict, List, Optional, Set, Type, TypeVar
-# from pydantic import BaseModel, Field
-# from pypdf import PdfReader
-# from google.colab import userdata
-# from google import genai
-# from google.genai import types
-# from google.genai.errors import ServerError, ClientError
-# from fpdf import FPDF
-
-# T = TypeVar("T", bound=BaseModel)
-
-# # --- Permission Gates (avoids Colab stdin KeyboardInterrupt) ---
-# INTERACTIVE_PERMISSIONS = False
-
-# STEP_FLAGS = {
-#     "load_master_cv": True,
-#     "load_seen_jobs": True,
-#     "fetch_arbeitnow": True,
-#     "fetch_remotive": True,
-#     "fetch_remoteok": True,
-#     "fetch_himalayas": True,
-#     "fetch_rss_feeds": True,
-#     "fetch_ats_boards": False,   # Enable once you add company slugs in ATS_TARGETS
-#     "fetch_serpapi_jobs": False, # Optional: set True if SERPAPI_KEY is in Colab Secrets
-#     "score_jobs": True,
-#     "customize_cv_below_60": True,
-#     "rescore_customized_cv": True,
-#     "export_pdf": True,
-#     "send_approval_email": True,
-#     "send_employer_email": False,  # Flip to True only when ready to email employer directly
-#     "log_email_fallback": True,
-#     "save_queue": True,
-#     "save_seen_jobs": True,
-#     "sync_drive": True,
-# }
-
-
-# def ask_permission(action: str, details: str = "", flag_key: str = "") -> bool:
-#     print("\n" + "=" * 60)
-#     print(f"[PERMISSION REQUIRED] {action}")
-#     if details:
-#         print(details)
-#     print("=" * 60)
-
-#     if not INTERACTIVE_PERMISSIONS:
-#         allowed = bool(STEP_FLAGS.get(flag_key, False))
-#         print(f"[GATE] {flag_key or action} -> {'APPROVED' if allowed else 'SKIPPED'}")
-#         return allowed
-
-#     while True:
-#         try:
-#             choice = input("Proceed? [y = yes / n = skip / q = abort run]: ").strip().lower()
-#         except (KeyboardInterrupt, EOFError):
-#             print(f"\n[SKIPPED / STDIN CLOSED] {action}")
-#             return False
-#         if choice in ("y", "yes"):
-#             return True
-#         if choice in ("n", "no"):
-#             print(f"[SKIPPED] {action}")
-#             return False
-#         if choice in ("q", "quit", "exit"):
-#             print(f"[ABORTED BY USER] {action}")
-#             return False
-#         print("Please enter y, n, or q.")
-
-
-# # --- Secrets (normalized) ---
-# GEMINI_API_KEY = (userdata.get("GEMINI_API_KEY") or "").strip()
-# GMAIL_SENDER = (userdata.get("GMAIL_SENDER") or "").strip()
-# GMAIL_APP_PASSWORD = (userdata.get("GMAIL_APP_PASSWORD") or "").replace(" ", "").strip()
-# APPROVAL_EMAIL = (userdata.get("APPROVAL_EMAIL") or "").strip()
-# try:
-#     SERPAPI_KEY = (userdata.get("SERPAPI_KEY") or "").strip()
-# except Exception:
-#     SERPAPI_KEY = ""
-
-# if not GEMINI_API_KEY:
-#     raise RuntimeError("Missing GEMINI_API_KEY in Colab Secrets (enable Notebook access).")
-
-# client = genai.Client(api_key=GEMINI_API_KEY)
-
-# PIPELINE_DIR = "/content/drive/MyDrive/job_pipeline"
-# PDF_NAME = "AJITESH MOY GHOSH - Resume.pdf"
-# SEEN_LOCAL_PATH = "/content/seen_urls.json"
-# SEEN_DRIVE_PATH = os.path.join(PIPELINE_DIR, "seen_urls.json")
-
-# CV_CANDIDATES = [
-#     os.path.join(PIPELINE_DIR, "master_cv.txt"),
-#     "/content/master_cv.txt",
-#     os.path.join(PIPELINE_DIR, PDF_NAME),
-#     os.path.join("/content", PDF_NAME),
-# ]
-
-# ATS_TARGETS: Dict[str, List[str]] = {
-#     "greenhouse": [],  # e.g. ["anthropic", "stripe"]
-#     "lever": [],       # e.g. ["figma"]
-#     "ashby": [],       # e.g. ["openai"]
-# }
-
-# RSS_FEEDS: List[str] = [
-#     # Add verified RSS/Atom job feed URLs here
-# ]
-
-# GLOBAL_QUERY = "AI machine learning computer vision research engineer"
-
-
-# def load_cv_text(path: str) -> str:
-#     if path.lower().endswith(".pdf"):
-#         reader = PdfReader(path)
-#         text = "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
-#         if not text:
-#             raise RuntimeError(f"No selectable text could be extracted from PDF: {path}")
-#         return text
-
-#     with open(path, "rb") as f:
-#         raw = f.read()
-
-#     if raw.startswith(b"%PDF-"):
-#         tmp_pdf = "/content/_tmp_master_cv.pdf"
-#         with open(tmp_pdf, "wb") as out:
-#             out.write(raw)
-#         reader = PdfReader(tmp_pdf)
-#         text = "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
-#         if not text:
-#             raise RuntimeError(f"File at {path} is a PDF with no selectable text.")
-#         return text
-
-#     for enc in ("utf-8", "utf-8-sig", "cp1252", "latin-1"):
-#         try:
-#             return raw.decode(enc).strip()
-#         except UnicodeDecodeError:
-#             continue
-#     return raw.decode("utf-8", errors="replace").strip()
-
-
-# if not ask_permission(
-#     "Load master CV (TXT preferred, PDF extracted safely)",
-#     "Candidates:\n  - " + "\n  - ".join(CV_CANDIDATES),
-#     "load_master_cv",
-# ):
-#     raise SystemExit("Stopped before loading master CV.")
-
-# cv_path = next((p for p in CV_CANDIDATES if os.path.exists(p)), None)
-# if not cv_path:
-#     raise FileNotFoundError(
-#         "No master_cv.txt or AJITESH MOY GHOSH - Resume.pdf found in Drive or /content."
-#     )
-
-# MASTER_CV = load_cv_text(cv_path)
-# print(f"Loaded MASTER_CV ({len(MASTER_CV)} chars) from {cv_path}")
-
-# clean_txt_target = (
-#     os.path.join(PIPELINE_DIR, "master_cv.txt")
-#     if os.path.exists(PIPELINE_DIR)
-#     else "/content/master_cv.txt"
-# )
-# if cv_path.lower().endswith(".pdf") and os.path.exists(os.path.dirname(clean_txt_target)):
-#     with open(clean_txt_target, "w", encoding="utf-8") as f:
-#         f.write(MASTER_CV + "\n")
-#     print(f"Saved clean UTF-8 text copy to {clean_txt_target}")
-
-
-# # --- Schemas ---
-# class JobMatch(BaseModel):
-#     ats_score: int = Field(ge=0, le=100)
-#     matched_keywords: List[str]
-#     missing_keywords: List[str]
-#     should_apply: bool
-#     rationale: str
-
-
-# class TailoredCV(BaseModel):
-#     candidate_name: str
-#     contact_line: str
-#     headline: str
-#     summary: str
-#     core_competencies: List[str]
-#     tailored_bullets: List[str]
-#     education_and_credentials: List[str]
-#     cover_note: str
-#     customized_cv_text: str
-
-
-# # --- Dynamic Model Discovery + Retry/Fallback ---
-# PREFERRED_MODELS = [
-#     "gemini-3.5-flash-lite",
-#     "gemini-2.5-flash-lite",
-#     "gemini-2.5-flash",
-# ]
-
-
-# def resolve_model_candidates() -> List[str]:
-#     discovered: List[str] = []
-#     try:
-#         for m in client.models.list():
-#             name = (getattr(m, "name", "") or "").removeprefix("models/")
-#             if "gemini" in name and "flash" in name:
-#                 discovered.append(name)
-#     except Exception as e:
-#         print(f"[WARN] Could not list models dynamically: {e}")
-
-#     ordered: List[str] = []
-#     for candidate in PREFERRED_MODELS:
-#         if not discovered or candidate in discovered:
-#             ordered.append(candidate)
-#     for name in discovered:
-#         if name not in ordered and "embedding" not in name and "tts" not in name:
-#             ordered.append(name)
-#     return ordered or PREFERRED_MODELS
-
-
-# MODEL_CANDIDATES = resolve_model_candidates()
-
-
-# def _status_code(err: Exception) -> Optional[int]:
-#     code = getattr(err, "code", None)
-#     if isinstance(code, int):
-#         return code
-#     msg = str(err)
-#     for c in (400, 403, 404, 429, 500, 502, 503, 504):
-#         if f"{c} " in msg or f"'code': {c}" in msg or f'"code": {c}' in msg:
-#             return c
-#     return None
-
-
-# def generate_structured_with_retry(
-#     prompt: str,
-#     schema: Type[T],
-#     temperature: float = 0.2,
-#     max_retries_per_model: int = 4,
-# ) -> T:
-#     last_err: Optional[Exception] = None
-#     json_schema = schema.model_json_schema()
-
-#     for model_id in MODEL_CANDIDATES:
-#         for attempt in range(max_retries_per_model):
-#             try:
-#                 response = client.models.generate_content(
-#                     model=model_id,
-#                     contents=prompt,
-#                     config=types.GenerateContentConfig(
-#                         response_mime_type="application/json",
-#                         response_json_schema=json_schema,
-#                         temperature=temperature,
-#                     ),
-#                 )
-#                 if getattr(response, "parsed", None) is not None:
-#                     parsed = response.parsed
-#                     return parsed if isinstance(parsed, schema) else schema.model_validate(parsed)
-
-#                 raw_text = (response.text or "").strip()
-#                 if raw_text:
-#                     return schema.model_validate_json(raw_text)
-#                 raise ValueError("Empty response returned by Gemini.")
-#             except ServerError as e:
-#                 last_err = e
-#                 if _status_code(e) in (500, 502, 503, 504) or "UNAVAILABLE" in str(e):
-#                     time.sleep(min(30.0, (2 ** attempt) + random.uniform(0.3, 1.5)))
-#                     continue
-#                 raise
-#             except ClientError as e:
-#                 last_err = e
-#                 code = _status_code(e)
-#                 if code == 429 or "RESOURCE_EXHAUSTED" in str(e):
-#                     time.sleep(min(30.0, (2 ** attempt) + random.uniform(0.8, 2.5)))
-#                     continue
-#                 if code == 404 or "NOT_FOUND" in str(e):
-#                     break
-#                 raise
-#             except Exception as e:
-#                 last_err = e
-#                 if attempt < max_retries_per_model - 1:
-#                     time.sleep(1.0 + random.uniform(0.2, 0.8))
-#                     continue
-#                 break
-
-#     raise RuntimeError(f"All candidate models failed. Last error: {last_err}")
-
-
-# # --- Global Multi-Source Job Ingestion ---
-# def _normalize_job(
-#     source: str,
-#     title: str,
-#     company: str,
-#     url: str,
-#     description: str = "",
-#     location: str = "",
-#     raw_email: str = "",
-#     slug: str = "",
-# ) -> dict:
-#     return {
-#         "source": source,
-#         "title": (title or "Unknown Role").strip(),
-#         "company_name": (company or "Unknown Company").strip(),
-#         "url": (url or "").strip(),
-#         "description": description or "",
-#         "location": (location or "").strip(),
-#         "email": (raw_email or "").strip(),
-#         "slug": (slug or title or "role").strip(),
-#     }
-
-
-# def _job_fingerprint(job: dict) -> str:
-#     basis = (job.get("url") or f"{job.get('title')}|{job.get('company_name')}").lower().strip()
-#     return hashlib.sha256(basis.encode("utf-8")).hexdigest()
-
-
-# def load_seen_hashes() -> Set[str]:
-#     for p in (SEEN_DRIVE_PATH, SEEN_LOCAL_PATH):
-#         if os.path.exists(p):
-#             try:
-#                 with open(p, "r", encoding="utf-8") as f:
-#                     data = json.load(f)
-#                 if isinstance(data, list):
-#                     return set(str(x) for x in data)
-#             except Exception:
-#                 pass
-#     return set()
-
-
-# def save_seen_hashes(hashes: Set[str]) -> None:
-#     ordered = sorted(hashes)
-#     with open(SEEN_LOCAL_PATH, "w", encoding="utf-8") as f:
-#         json.dump(ordered, f, indent=2)
-#     if os.path.exists(PIPELINE_DIR):
-#         shutil.copy2(SEEN_LOCAL_PATH, SEEN_DRIVE_PATH)
-
-
-# def fetch_arbeitnow_jobs(limit: int = 10) -> List[dict]:
-#     resp = requests.get("https://www.arbeitnow.com/api/job-board-api", timeout=20)
-#     resp.raise_for_status()
-#     rows = resp.json().get("data", [])[:limit]
-#     return [
-#         _normalize_job(
-#             "arbeitnow",
-#             j.get("title"),
-#             j.get("company_name"),
-#             j.get("url"),
-#             j.get("description", ""),
-#             j.get("location", ""),
-#             slug=j.get("slug", ""),
-#         )
-#         for j in rows
-#     ]
-
-
-# def fetch_remotive_jobs(limit: int = 10) -> List[dict]:
-#     resp = requests.get(f"https://remotive.com/api/remote-jobs?limit={limit}", timeout=20)
-#     resp.raise_for_status()
-#     rows = resp.json().get("jobs", [])[:limit]
-#     return [
-#         _normalize_job(
-#             "remotive",
-#             j.get("title"),
-#             j.get("company_name"),
-#             j.get("url"),
-#             j.get("description", ""),
-#             j.get("candidate_required_location", ""),
-#         )
-#         for j in rows
-#     ]
-
-
-# def fetch_remoteok_jobs(limit: int = 10) -> List[dict]:
-#     resp = requests.get(
-#         "https://remoteok.com/api",
-#         headers={"User-Agent": "Mozilla/5.0"},
-#         timeout=20,
-#     )
-#     resp.raise_for_status()
-#     rows = [x for x in resp.json() if isinstance(x, dict) and x.get("position")][:limit]
-#     return [
-#         _normalize_job(
-#             "remoteok",
-#             j.get("position"),
-#             j.get("company"),
-#             j.get("url") or j.get("apply_url", ""),
-#             j.get("description", ""),
-#             j.get("location", ""),
-#             slug=j.get("slug", ""),
-#         )
-#         for j in rows
-#     ]
-
-
-# def fetch_himalayas_jobs(limit: int = 10) -> List[dict]:
-#     capped = max(1, min(limit, 20))
-#     resp = requests.get(f"https://himalayas.app/jobs/api?limit={capped}", timeout=20)
-#     resp.raise_for_status()
-#     rows = resp.json().get("jobs", [])[:capped]
-#     return [
-#         _normalize_job(
-#             "himalayas",
-#             j.get("title"),
-#             j.get("companyName"),
-#             j.get("applicationLink") or j.get("guid", ""),
-#             j.get("description", ""),
-#             ", ".join(j.get("locationRestrictions") or []),
-#         )
-#         for j in rows
-#     ]
-
-
-# def fetch_rss_jobs(feeds: List[str], per_feed: int = 10) -> List[dict]:
-#     out: List[dict] = []
-#     for feed_url in feeds:
-#         try:
-#             resp = requests.get(feed_url, timeout=20)
-#             resp.raise_for_status()
-#             root = ET.fromstring(resp.content)
-#             for item in root.findall(".//item")[:per_feed]:
-#                 title = (item.findtext("title") or "").strip()
-#                 link = (item.findtext("link") or "").strip()
-#                 desc = (item.findtext("description") or "").strip()
-#                 out.append(_normalize_job("rss", title, "RSS Source", link, desc))
-#         except Exception as e:
-#             print(f"[WARN] RSS failed ({feed_url}): {e}")
-#     return out
-
-
-# def fetch_ats_jobs(targets: Dict[str, List[str]], per_board: int = 10) -> List[dict]:
-#     out: List[dict] = []
-#     for token in targets.get("greenhouse", []):
-#         try:
-#             resp = requests.get(
-#                 f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true",
-#                 timeout=20,
-#             )
-#             resp.raise_for_status()
-#             for j in resp.json().get("jobs", [])[:per_board]:
-#                 loc = (j.get("location") or {}).get("name", "")
-#                 out.append(
-#                     _normalize_job(
-#                         f"greenhouse:{token}",
-#                         j.get("title"),
-#                         token,
-#                         j.get("absolute_url"),
-#                         j.get("content", ""),
-#                         loc,
-#                     )
-#                 )
-#         except Exception as e:
-#             print(f"[WARN] Greenhouse {token} failed: {e}")
-
-#     for token in targets.get("lever", []):
-#         try:
-#             resp = requests.get(f"https://api.lever.co/v0/postings/{token}?mode=json", timeout=20)
-#             resp.raise_for_status()
-#             for j in resp.json()[:per_board]:
-#                 loc = (j.get("categories") or {}).get("location", "")
-#                 out.append(
-#                     _normalize_job(
-#                         f"lever:{token}",
-#                         j.get("text"),
-#                         token,
-#                         j.get("hostedUrl"),
-#                         j.get("descriptionPlain", ""),
-#                         loc,
-#                     )
-#                 )
-#         except Exception as e:
-#             print(f"[WARN] Lever {token} failed: {e}")
-
-#     for token in targets.get("ashby", []):
-#         try:
-#             resp = requests.get(f"https://api.ashbyhq.com/posting-api/job-board/{token}", timeout=20)
-#             resp.raise_for_status()
-#             for j in resp.json().get("jobs", [])[:per_board]:
-#                 out.append(
-#                     _normalize_job(
-#                         f"ashby:{token}",
-#                         j.get("title"),
-#                         token,
-#                         j.get("jobUrl"),
-#                         j.get("descriptionPlain", ""),
-#                         j.get("location", ""),
-#                     )
-#                 )
-#         except Exception as e:
-#             print(f"[WARN] Ashby {token} failed: {e}")
-#     return out
-
-
-# def fetch_serpapi_jobs(query: str, limit: int = 10) -> List[dict]:
-#     if not SERPAPI_KEY:
-#         print("[SKIP] SERPAPI_KEY not set in Colab Secrets.")
-#         return []
-#     resp = requests.get(
-#         "https://serpapi.com/search.json",
-#         params={"engine": "google_jobs", "q": query, "api_key": SERPAPI_KEY},
-#         timeout=25,
-#     )
-#     resp.raise_for_status()
-#     rows = resp.json().get("jobs_results", [])[:limit]
-#     out: List[dict] = []
-#     for j in rows:
-#         links = j.get("apply_options") or []
-#         apply_url = (links[0].get("link") if links else "") or j.get("share_link", "")
-#         out.append(
-#             _normalize_job(
-#                 "google_jobs_serpapi",
-#                 j.get("title"),
-#                 j.get("company_name"),
-#                 apply_url,
-#                 j.get("description", ""),
-#                 j.get("location", ""),
-#             )
-#         )
-#     return out
-
-
-# def fetch_global_jobs(
-#     per_source_limit: int = 8,
-#     total_limit: int = 15,
-#     seen_hashes: Optional[Set[str]] = None,
-# ) -> List[dict]:
-#     seen = set(seen_hashes or set())
-#     combined: List[dict] = []
-
-#     sources = [
-#         ("fetch_arbeitnow", "Arbeitnow", lambda: fetch_arbeitnow_jobs(per_source_limit)),
-#         ("fetch_remotive", "Remotive", lambda: fetch_remotive_jobs(per_source_limit)),
-#         ("fetch_remoteok", "RemoteOK", lambda: fetch_remoteok_jobs(per_source_limit)),
-#         ("fetch_himalayas", "Himalayas", lambda: fetch_himalayas_jobs(per_source_limit)),
-#         ("fetch_rss_feeds", "RSS Feeds", lambda: fetch_rss_jobs(RSS_FEEDS, per_source_limit)),
-#         ("fetch_ats_boards", "ATS Boards", lambda: fetch_ats_jobs(ATS_TARGETS, per_source_limit)),
-#         ("fetch_serpapi_jobs", "Google Jobs (SerpApi)", lambda: fetch_serpapi_jobs(GLOBAL_QUERY, per_source_limit)),
-#     ]
-
-#     for flag, label, fn in sources:
-#         if not ask_permission(f"Fetch jobs from {label}", f"Per-source limit: {per_source_limit}", flag):
-#             continue
-#         try:
-#             batch = fn()
-#             print(f"-> {label}: fetched {len(batch)}")
-#             for job in batch:
-#                 fp = _job_fingerprint(job)
-#                 if fp in seen:
-#                     continue
-#                 seen.add(fp)
-#                 job["fingerprint"] = fp
-#                 combined.append(job)
-#                 if len(combined) >= total_limit:
-#                     return combined
-#         except Exception as e:
-#             print(f"[WARN] {label} failed: {e}")
-
-#     return combined
-
-
-# def extract_employer_email(job: dict) -> str:
-#     for key in ("email", "contact_email", "apply_email"):
-#         val = (job.get(key) or "").strip()
-#         if "@" in val:
-#             return val
-#     blob = f"{job.get('description', '')} {job.get('url', '')}"
-#     match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", blob)
-#     return match.group(0) if match else ""
-
-
-# def score_job(job: dict, cv_text: str) -> JobMatch:
-#     prompt = f"""
-#     Compare this candidate CV against the job posting.
-#     Return an honest ATS alignment score (0-100) and keyword gaps.
-
-#     CANDIDATE CV:
-#     {cv_text[:12000]}
-
-#     SOURCE: {job.get("source")}
-#     LOCATION: {job.get("location")}
-#     JOB TITLE: {job.get("title")}
-#     COMPANY: {job.get("company_name")}
-#     DESCRIPTION:
-#     {(job.get("description") or "")[:4000]}
-#     """
-#     return generate_structured_with_retry(prompt, JobMatch, temperature=0.2)
-
-
-# def customize_cv_for_role(
-#     job: dict,
-#     match: JobMatch,
-#     source_cv: str,
-#     target_score: int = 60,
-#     iteration: int = 1,
-# ) -> TailoredCV:
-#     prompt = f"""
-#     You are an ATS resume specialist. Customize the candidate's CV so it is strongly
-#     aligned for the target role (aiming for ATS score >= {target_score}), while strictly
-#     preserving truthfulness: do NOT invent degrees, employers, dates, or fake metrics.
-#     Reframe existing academic, research, Python/PyTorch, architecture, project management,
-#     and technical leadership experience using accurate terminology from the role.
-
-#     ITERATION: {iteration}
-#     CURRENT ATS SCORE: {match.ats_score}
-#     MATCHED KEYWORDS: {match.matched_keywords}
-#     MISSING KEYWORDS TO ADDRESS TRUTHFULLY: {match.missing_keywords}
-#     SCORING RATIONALE: {match.rationale}
-
-#     SOURCE CV:
-#     {source_cv[:12000]}
-
-#     TARGET JOB: {job.get("title")} at {job.get("company_name")} ({job.get("location")})
-#     SOURCE: {job.get("source")}
-#     URL: {job.get("url")}
-#     DESCRIPTION:
-#     {(job.get("description") or "")[:3500]}
-#     """
-#     return generate_structured_with_retry(prompt, TailoredCV, temperature=0.35)
-
-
-# def _latin1_safe(text: Optional[str]) -> str:
-#     return (text or "").encode("latin-1", "replace").decode("latin-1")
-
-
-# def _wrap_safe(text: Optional[str], max_token_len: int = 55) -> str:
-#     cleaned = _latin1_safe(text).replace("\r\n", "\n").replace("\r", "\n")
-#     tokens = re.split(r"(\s+)", cleaned)
-#     wrapped: List[str] = []
-#     for tok in tokens:
-#         if not tok or tok.isspace():
-#             wrapped.append(tok)
-#         elif len(tok) > max_token_len:
-#             chunks = [tok[i : i + max_token_len] for i in range(0, len(tok), max_token_len)]
-#             wrapped.append(" ".join(chunks))
-#         else:
-#             wrapped.append(tok)
-#     return "".join(wrapped).strip() or "N/A"
-
-
-# def build_cv_pdf(cv: TailoredCV, target_role: str, company: str, ats_score: int, out_path: str) -> str:
-#     pdf = FPDF(orientation="P", unit="mm", format="A4")
-#     pdf.set_margins(left=14, top=14, right=14)
-#     pdf.add_page()
-#     pdf.set_auto_page_break(auto=True, margin=14)
-#     usable_w = pdf.w - pdf.l_margin - pdf.r_margin
-
-#     pdf.set_fill_color(24, 48, 82)
-#     pdf.rect(pdf.l_margin, pdf.t_margin, usable_w, 24, style="F")
-#     pdf.set_xy(pdf.l_margin + 4, pdf.t_margin + 3)
-#     pdf.set_text_color(255, 255, 255)
-#     pdf.set_font("Helvetica", "B", 15)
-#     pdf.cell(usable_w - 8, 7, _wrap_safe(cv.candidate_name or "Ajitesh Moy Ghosh"), new_x="LMARGIN", new_y="NEXT")
-
-#     pdf.set_x(pdf.l_margin + 4)
-#     pdf.set_font("Helvetica", "", 9.5)
-#     pdf.cell(usable_w - 8, 5, _wrap_safe(cv.headline), new_x="LMARGIN", new_y="NEXT")
-
-#     pdf.set_x(pdf.l_margin + 4)
-#     pdf.set_font("Helvetica", "I", 8.5)
-#     meta = f"{cv.contact_line}  |  Target: {target_role} @ {company}  |  ATS: {ats_score}/100"
-#     pdf.cell(usable_w - 8, 5, _wrap_safe(meta, max_token_len=90), new_x="LMARGIN", new_y="NEXT")
-
-#     pdf.set_text_color(25, 25, 25)
-#     pdf.set_y(pdf.t_margin + 28)
-
-#     def section_header(title: str) -> None:
-#         pdf.set_x(pdf.l_margin)
-#         pdf.set_font("Helvetica", "B", 11)
-#         pdf.set_text_color(24, 48, 82)
-#         pdf.cell(usable_w, 6.5, _wrap_safe(title.upper()), new_x="LMARGIN", new_y="NEXT")
-#         y = pdf.get_y()
-#         pdf.set_draw_color(24, 48, 82)
-#         pdf.set_line_width(0.4)
-#         pdf.line(pdf.l_margin, y, pdf.l_margin + usable_w, y)
-#         pdf.ln(2)
-#         pdf.set_text_color(25, 25, 25)
-
-#     def body_block(text: str, size: float = 9.5, line_h: float = 5.2, indent: float = 0.0) -> None:
-#         pdf.set_x(pdf.l_margin + indent)
-#         pdf.set_font("Helvetica", "", size)
-#         pdf.multi_cell(usable_w - indent, line_h, _wrap_safe(text))
-
-#     section_header("Executive Summary")
-#     body_block(cv.summary)
-#     pdf.ln(2.5)
-
-#     if cv.core_competencies:
-#         section_header("Core Competencies")
-#         body_block("  •  ".join(_wrap_safe(c) for c in cv.core_competencies), size=9.2, line_h=5.0)
-#         pdf.ln(2.5)
-
-#     if cv.tailored_bullets:
-#         section_header("Experience & Research Highlights")
-#         for bullet in cv.tailored_bullets:
-#             body_block(f"• {bullet}", size=9.4, line_h=5.1, indent=2.0)
-#             pdf.ln(0.8)
-#         pdf.ln(1.5)
-
-#     if cv.education_and_credentials:
-#         section_header("Education & Credentials")
-#         for item in cv.education_and_credentials:
-#             body_block(f"• {item}", size=9.2, line_h=5.0, indent=2.0)
-#             pdf.ln(0.6)
-#         pdf.ln(1.5)
-
-#     if cv.cover_note:
-#         section_header("Tailored Cover Note")
-#         body_block(cv.cover_note, size=9.2, line_h=5.0)
-
-#     os.makedirs(os.path.dirname(out_path), exist_ok=True)
-#     pdf.output(out_path)
-#     return out_path
-
-
-# def _append_notification_log(entry: dict) -> None:
-#     log_path = "/content/notifications_log.json"
-#     existing = []
-#     if os.path.exists(log_path):
-#         try:
-#             with open(log_path, "r", encoding="utf-8") as f:
-#                 existing = json.load(f)
-#         except Exception:
-#             existing = []
-#     existing.append(entry)
-#     with open(log_path, "w", encoding="utf-8") as f:
-#         json.dump(existing, f, indent=2)
-#     if os.path.exists(PIPELINE_DIR):
-#         shutil.copy2(log_path, os.path.join(PIPELINE_DIR, "notifications_log.json"))
-
-
-# def _send_via_ssl_465(msg: EmailMessage) -> None:
-#     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=25) as server:
-#         server.login(GMAIL_SENDER, GMAIL_APP_PASSWORD)
-#         server.send_message(msg)
-
-
-# def _send_via_starttls_587(msg: EmailMessage) -> None:
-#     with smtplib.SMTP("smtp.gmail.com", 587, timeout=25) as server:
-#         server.ehlo()
-#         server.starttls()
-#         server.ehlo()
-#         server.login(GMAIL_SENDER, GMAIL_APP_PASSWORD)
-#         server.send_message(msg)
-
-
-# def send_email(
-#     recipient: str,
-#     subject: str,
-#     body: str,
-#     attachment_path: Optional[str] = None,
-#     fallback_flag: str = "log_email_fallback",
-# ) -> bool:
-#     if not recipient:
-#         print(f"[SKIP EMAIL] No recipient email provided for: {subject}")
-#         return False
-#     if not (GMAIL_SENDER and GMAIL_APP_PASSWORD):
-#         print(f"[SKIP EMAIL] Missing Gmail/App Password config for: {subject}")
-#         return False
-
-#     msg = EmailMessage()
-#     msg["From"] = GMAIL_SENDER
-#     msg["To"] = recipient
-#     msg["Subject"] = subject
-#     msg.set_content(body)
-
-#     if attachment_path and os.path.exists(attachment_path):
-#         with open(attachment_path, "rb") as f:
-#             msg.add_attachment(
-#                 f.read(),
-#                 maintype="application",
-#                 subtype="pdf",
-#                 filename=os.path.basename(attachment_path),
-#             )
-
-#     attempts = [
-#         ("ssl_465", lambda: _send_via_ssl_465(msg)),
-#         ("starttls_587", lambda: _send_via_starttls_587(msg)),
-#     ]
-
-#     last_err: Optional[Exception] = None
-#     for mode, sender_fn in attempts:
-#         for retry in range(2):
-#             try:
-#                 sender_fn()
-#                 print(f"[EMAIL SENT via {mode} -> {recipient}] {subject}")
-#                 return True
-#             except smtplib.SMTPAuthenticationError as e:
-#                 print(f"[SMTP AUTH FAILED] Check GMAIL_SENDER & 16-char App Password: {e}")
-#                 last_err = e
-#                 break
-#             except (smtplib.SMTPServerDisconnected, smtplib.SMTPException, OSError) as e:
-#                 last_err = e
-#                 print(f"[SMTP WARN {mode} retry {retry+1}] {e}")
-#                 time.sleep(1.5 * (retry + 1))
-
-#     if ask_permission(
-#         "Log email to fallback JSON queue after SMTP error",
-#         f"To: {recipient}\nSubject: {subject}\nError: {last_err}",
-#         fallback_flag,
-#     ):
-#         _append_notification_log(
-#             {
-#                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-#                 "to": recipient,
-#                 "subject": subject,
-#                 "attachment_path": attachment_path,
-#                 "error": str(last_err),
-#                 "body": body,
-#             }
-#         )
-#         print("[FALLBACK LOGGED] Saved to notifications_log.json")
-#     return False
-
-
-# def _slug(value: Optional[str]) -> str:
-#     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", (value or "role").strip()).strip("_")
-#     return cleaned[:40] or "role"
-
-
-# # --- Batch Execution ---
-# PER_SOURCE_LIMIT = 8
-# TOTAL_BATCH_LIMIT = 15
-# TARGET_ATS_SCORE = 60
-# MAX_CUSTOMIZE_ITERS = 3
-
-# seen_hashes = (
-#     load_seen_hashes()
-#     if ask_permission("Load seen job fingerprints", f"{SEEN_DRIVE_PATH}, {SEEN_LOCAL_PATH}", "load_seen_jobs")
-#     else set()
-# )
-
-# jobs = fetch_global_jobs(
-#     per_source_limit=PER_SOURCE_LIMIT,
-#     total_limit=TOTAL_BATCH_LIMIT,
-#     seen_hashes=seen_hashes,
-# )
-# print(f"\nTotal unique jobs in batch: {len(jobs)}")
-
-# queue_file = "/content/approval_queue.json"
-# queue = []
-# generated_pdfs = []
-
-# for i, job in enumerate(jobs):
-#     source = job.get("source", "unknown")
-#     title = job.get("title", "Unknown Role")
-#     company = job.get("company_name", "Unknown Company")
-#     url = job.get("url", "")
-#     employer_email = extract_employer_email(job)
-
-#     if not ask_permission(f"Score master_cv.txt for job #{i}", f"[{source}] {title} @ {company}", "score_jobs"):
-#         continue
-#     try:
-#         initial_match = score_job(job, MASTER_CV)
-#     except Exception as e:
-#         print(f"[SKIP JOB {i}] Scoring failed: {e}")
-#         continue
-
-#     current_match = initial_match
-#     active_cv_text = MASTER_CV
-#     tailored: Optional[TailoredCV] = None
-#     was_customized = False
-
-#     print(f"-> [{source}] Initial ATS Score: {current_match.ats_score} (target >= {TARGET_ATS_SCORE})")
-
-#     if current_match.ats_score < TARGET_ATS_SCORE:
-#         if not ask_permission(
-#             f"Customize master_cv.txt for job #{i} (ATS {current_match.ats_score} < {TARGET_ATS_SCORE})",
-#             f"Role: {title} @ {company}\nMax iterations: {MAX_CUSTOMIZE_ITERS}",
-#             "customize_cv_below_60",
-#         ):
-#             continue
-
-#         for it in range(1, MAX_CUSTOMIZE_ITERS + 1):
-#             try:
-#                 tailored = customize_cv_for_role(
-#                     job=job,
-#                     match=current_match,
-#                     source_cv=active_cv_text,
-#                     target_score=TARGET_ATS_SCORE,
-#                     iteration=it,
-#                 )
-#                 was_customized = True
-#                 active_cv_text = tailored.customized_cv_text or (
-#                     f"{tailored.headline}\n{tailored.summary}\n"
-#                     + "\n".join(tailored.tailored_bullets)
-#                 )
-#             except Exception as e:
-#                 print(f"[WARN JOB {i}] Customization iter {it} failed: {e}")
-#                 break
-
-#             if not ask_permission(
-#                 f"Rescore customized CV (iter {it}) for job #{i}",
-#                 f"Role: {title} @ {company}",
-#                 "rescore_customized_cv",
-#             ):
-#                 break
-
-#             try:
-#                 current_match = score_job(job, active_cv_text)
-#                 print(f"-> Rescored ATS (iter {it}): {current_match.ats_score}")
-#                 if current_match.ats_score >= TARGET_ATS_SCORE:
-#                     break
-#             except Exception as e:
-#                 print(f"[WARN JOB {i}] Rescore iter {it} failed: {e}")
-#                 break
-
-#     if tailored is None:
-#         tailored = customize_cv_for_role(
-#             job=job,
-#             match=current_match,
-#             source_cv=active_cv_text,
-#             target_score=TARGET_ATS_SCORE,
-#             iteration=1,
-#         )
-
-#     slug = _slug(job.get("slug") or title)
-#     pdf_path = f"/content/cv_{i}_{slug}_ats{current_match.ats_score}.pdf"
-
-#     if not ask_permission(
-#         f"Export professionally formatted PDF for job #{i}",
-#         f"Output: {pdf_path}\nATS Score: {current_match.ats_score}",
-#         "export_pdf",
-#     ):
-#         continue
-
-#     build_cv_pdf(
-#         cv=tailored,
-#         target_role=title,
-#         company=company,
-#         ats_score=current_match.ats_score,
-#         out_path=pdf_path,
-#     )
-#     generated_pdfs.append(pdf_path)
-#     print(f"-> Generated PDF: {pdf_path}")
-
-#     custom_txt_path = pdf_path.replace(".pdf", ".txt")
-#     with open(custom_txt_path, "w", encoding="utf-8") as f:
-#         f.write(active_cv_text.strip() + "\n")
-
-#     if job.get("fingerprint"):
-#         seen_hashes.add(job["fingerprint"])
-
-#     record = {
-#         "id": i,
-#         "source": source,
-#         "location": job.get("location", ""),
-#         "title": title,
-#         "company": company,
-#         "url": url,
-#         "employer_email": employer_email,
-#         "initial_ats_score": initial_match.ats_score,
-#         "ats_score": current_match.ats_score,
-#         "customized_from_master_cv": was_customized,
-#         "matched_keywords": current_match.matched_keywords,
-#         "missing_keywords": current_match.missing_keywords,
-#         "approved_for_employer_send": False,
-#         "status": "READY_FOR_EMPLOYER_EMAIL" if employer_email else "PENDING_EMPLOYER_EMAIL",
-#         "pdf_path": pdf_path,
-#         "customized_cv_txt_path": custom_txt_path,
-#         "cover_note": tailored.cover_note,
-#     }
-#     queue.append(record)
-
-#     if ask_permission(
-#         f"Send review/approval email to yourself for job #{i}",
-#         f"To: {APPROVAL_EMAIL}\nEmployer Email: {employer_email or '(none found in posting)'}\nPDF: {pdf_path}",
-#         "send_approval_email",
-#     ):
-#         send_email(
-#             recipient=APPROVAL_EMAIL,
-#             subject=f"[READY TO SEND] {title} @ {company} (ATS {current_match.ats_score})",
-#             body=(
-#                 f"Source: {source}\nLocation: {job.get('location', '')}\n"
-#                 f"Role: {title}\nCompany: {company}\nApply URL: {url}\n"
-#                 f"Employer Email: {employer_email or 'NOT FOUND - add manually in approval_queue.json'}\n"
-#                 f"Initial ATS: {initial_match.ats_score} -> Final ATS: {current_match.ats_score}\n"
-#                 f"Customized from master_cv.txt: {was_customized}\n\n"
-#                 f"Cover Note:\n{tailored.cover_note}"
-#             ),
-#             attachment_path=pdf_path,
-#         )
-
-#     if employer_email and ask_permission(
-#         f"Send customized CV PDF directly to employer for job #{i}",
-#         f"To Employer: {employer_email}\nAttachment: {pdf_path}",
-#         "send_employer_email",
-#     ):
-#         sent = send_email(
-#             recipient=employer_email,
-#             subject=f"Application: {title} — Ajitesh Moy Ghosh",
-#             body=(
-#                 f"Dear Hiring Team,\n\n"
-#                 f"Please find my tailored CV attached for the {title} role at {company}.\n\n"
-#                 f"{tailored.cover_note}\n\n"
-#                 f"Best regards,\nAjitesh Moy Ghosh"
-#             ),
-#             attachment_path=pdf_path,
-#         )
-#         if sent:
-#             record["approved_for_employer_send"] = True
-#             record["status"] = "SENT_TO_EMPLOYER"
-
-#     time.sleep(1.5)
-
-# if ask_permission("Save approval_queue.json", f"{queue_file} ({len(queue)} items)", "save_queue"):
-#     with open(queue_file, "w", encoding="utf-8") as f:
-#         json.dump(queue, f, indent=2)
-
-# if ask_permission("Save seen_urls.json deduplication index", f"{len(seen_hashes)} hashes", "save_seen_jobs"):
-#     save_seen_hashes(seen_hashes)
-
-# if ask_permission("Sync queue, customized CVs & PDFs to Google Drive", PIPELINE_DIR, "sync_drive") and os.path.exists(PIPELINE_DIR):
-#     if os.path.exists(queue_file):
-#         shutil.copy2(queue_file, os.path.join(PIPELINE_DIR, "approval_queue.json"))
-#     for p in generated_pdfs:
-#         if os.path.exists(p):
-#             shutil.copy2(p, os.path.join(PIPELINE_DIR, os.path.basename(p)))
-#             txt_p = p.replace(".pdf", ".txt")
-#             if os.path.exists(txt_p):
-#                 shutil.copy2(txt_p, os.path.join(PIPELINE_DIR, os.path.basename(txt_p)))
-#     print("Synced to Drive:", PIPELINE_DIR)
+import os
+import re
+import json
+import time
+import random
+import shutil
+import hashlib
+import smtplib
+import xml.etree.ElementTree as ET
+import requests
+from email.message import EmailMessage
+from typing import Dict, List, Optional, Set, Type, TypeVar
+from pydantic import BaseModel, Field
+from pypdf import PdfReader
+from google.colab import userdata
+from google import genai
+from google.genai import types
+from google.genai.errors import ServerError, ClientError
+from fpdf import FPDF
+
+T = TypeVar("T", bound=BaseModel)
+
+# --- Permission Gates (avoids Colab stdin KeyboardInterrupt) ---
+INTERACTIVE_PERMISSIONS = False
+
+STEP_FLAGS = {
+    "load_master_cv": True,
+    "load_seen_jobs": True,
+    "fetch_arbeitnow": True,
+    "fetch_remotive": True,
+    "fetch_remoteok": True,
+    "fetch_himalayas": True,
+    "fetch_rss_feeds": True,
+    "fetch_ats_boards": False,   # Enable once you add company slugs in ATS_TARGETS
+    "fetch_serpapi_jobs": False, # Optional: set True if SERPAPI_KEY is in Colab Secrets
+    "score_jobs": True,
+    "customize_cv_below_60": True,
+    "rescore_customized_cv": True,
+    "export_pdf": True,
+    "send_approval_email": True,
+    "send_employer_email": False,  # Flip to True only when ready to email employer directly
+    "log_email_fallback": True,
+    "save_queue": True,
+    "save_seen_jobs": True,
+    "sync_drive": True,
+}
+
+
+def ask_permission(action: str, details: str = "", flag_key: str = "") -> bool:
+    print("\n" + "=" * 60)
+    print(f"[PERMISSION REQUIRED] {action}")
+    if details:
+        print(details)
+    print("=" * 60)
+
+    if not INTERACTIVE_PERMISSIONS:
+        allowed = bool(STEP_FLAGS.get(flag_key, False))
+        print(f"[GATE] {flag_key or action} -> {'APPROVED' if allowed else 'SKIPPED'}")
+        return allowed
+
+    while True:
+        try:
+            choice = input("Proceed? [y = yes / n = skip / q = abort run]: ").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            print(f"\n[SKIPPED / STDIN CLOSED] {action}")
+            return False
+        if choice in ("y", "yes"):
+            return True
+        if choice in ("n", "no"):
+            print(f"[SKIPPED] {action}")
+            return False
+        if choice in ("q", "quit", "exit"):
+            print(f"[ABORTED BY USER] {action}")
+            return False
+        print("Please enter y, n, or q.")
+
+
+# --- Secrets (normalized) ---
+GEMINI_API_KEY = (userdata.get("GEMINI_API_KEY") or "").strip()
+GMAIL_SENDER = (userdata.get("GMAIL_SENDER") or "").strip()
+GMAIL_APP_PASSWORD = (userdata.get("GMAIL_APP_PASSWORD") or "").replace(" ", "").strip()
+APPROVAL_EMAIL = (userdata.get("APPROVAL_EMAIL") or "").strip()
+try:
+    SERPAPI_KEY = (userdata.get("SERPAPI_KEY") or "").strip()
+except Exception:
+    SERPAPI_KEY = ""
+
+if not GEMINI_API_KEY:
+    raise RuntimeError("Missing GEMINI_API_KEY in Colab Secrets (enable Notebook access).")
+
+client = genai.Client(api_key=GEMINI_API_KEY)
+
+PIPELINE_DIR = "/content/drive/MyDrive/job_pipeline"
+PDF_NAME = "AJITESH MOY GHOSH - Resume.pdf"
+SEEN_LOCAL_PATH = "/content/seen_urls.json"
+SEEN_DRIVE_PATH = os.path.join(PIPELINE_DIR, "seen_urls.json")
+
+CV_CANDIDATES = [
+    os.path.join(PIPELINE_DIR, "master_cv.txt"),
+    "/content/master_cv.txt",
+    os.path.join(PIPELINE_DIR, PDF_NAME),
+    os.path.join("/content", PDF_NAME),
+]
+
+ATS_TARGETS: Dict[str, List[str]] = {
+    "greenhouse": [],  # e.g. ["anthropic", "stripe"]
+    "lever": [],       # e.g. ["figma"]
+    "ashby": [],       # e.g. ["openai"]
+}
+
+RSS_FEEDS: List[str] = [
+    # Add verified RSS/Atom job feed URLs here
+]
+
+GLOBAL_QUERY = "AI machine learning computer vision research engineer"
+
+
+def load_cv_text(path: str) -> str:
+    if path.lower().endswith(".pdf"):
+        reader = PdfReader(path)
+        text = "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
+        if not text:
+            raise RuntimeError(f"No selectable text could be extracted from PDF: {path}")
+        return text
+
+    with open(path, "rb") as f:
+        raw = f.read()
+
+    if raw.startswith(b"%PDF-"):
+        tmp_pdf = "/content/_tmp_master_cv.pdf"
+        with open(tmp_pdf, "wb") as out:
+            out.write(raw)
+        reader = PdfReader(tmp_pdf)
+        text = "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
+        if not text:
+            raise RuntimeError(f"File at {path} is a PDF with no selectable text.")
+        return text
+
+    for enc in ("utf-8", "utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc).strip()
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace").strip()
+
+
+if not ask_permission(
+    "Load master CV (TXT preferred, PDF extracted safely)",
+    "Candidates:\n  - " + "\n  - ".join(CV_CANDIDATES),
+    "load_master_cv",
+):
+    raise SystemExit("Stopped before loading master CV.")
+
+cv_path = next((p for p in CV_CANDIDATES if os.path.exists(p)), None)
+if not cv_path:
+    raise FileNotFoundError(
+        "No master_cv.txt or AJITESH MOY GHOSH - Resume.pdf found in Drive or /content."
+    )
+
+MASTER_CV = load_cv_text(cv_path)
+print(f"Loaded MASTER_CV ({len(MASTER_CV)} chars) from {cv_path}")
+
+clean_txt_target = (
+    os.path.join(PIPELINE_DIR, "master_cv.txt")
+    if os.path.exists(PIPELINE_DIR)
+    else "/content/master_cv.txt"
+)
+if cv_path.lower().endswith(".pdf") and os.path.exists(os.path.dirname(clean_txt_target)):
+    with open(clean_txt_target, "w", encoding="utf-8") as f:
+        f.write(MASTER_CV + "\n")
+    print(f"Saved clean UTF-8 text copy to {clean_txt_target}")
+
+
+# --- Schemas ---
+class JobMatch(BaseModel):
+    ats_score: int = Field(ge=0, le=100)
+    matched_keywords: List[str]
+    missing_keywords: List[str]
+    should_apply: bool
+    rationale: str
+
+
+class TailoredCV(BaseModel):
+    candidate_name: str
+    contact_line: str
+    headline: str
+    summary: str
+    core_competencies: List[str]
+    tailored_bullets: List[str]
+    education_and_credentials: List[str]
+    cover_note: str
+    customized_cv_text: str
+
+
+# --- Dynamic Model Discovery + Retry/Fallback ---
+PREFERRED_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+]
+
+
+def resolve_model_candidates() -> List[str]:
+    discovered: List[str] = []
+    try:
+        for m in client.models.list():
+            name = (getattr(m, "name", "") or "").removeprefix("models/")
+            if "gemini" in name and "flash" in name:
+                discovered.append(name)
+    except Exception as e:
+        print(f"[WARN] Could not list models dynamically: {e}")
+
+    ordered: List[str] = []
+    for candidate in PREFERRED_MODELS:
+        if not discovered or candidate in discovered:
+            ordered.append(candidate)
+    for name in discovered:
+        if name not in ordered and "embedding" not in name and "tts" not in name:
+            ordered.append(name)
+    return ordered or PREFERRED_MODELS
+
+
+MODEL_CANDIDATES = resolve_model_candidates()
+
+
+def _status_code(err: Exception) -> Optional[int]:
+    code = getattr(err, "code", None)
+    if isinstance(code, int):
+        return code
+    msg = str(err)
+    for c in (400, 403, 404, 429, 500, 502, 503, 504):
+        if f"{c} " in msg or f"'code': {c}" in msg or f'"code": {c}' in msg:
+            return c
+    return None
+
+
+def generate_structured_with_retry(
+    prompt: str,
+    schema: Type[T],
+    temperature: float = 0.2,
+    max_retries_per_model: int = 4,
+) -> T:
+    last_err: Optional[Exception] = None
+    json_schema = schema.model_json_schema()
+
+    for model_id in MODEL_CANDIDATES:
+        for attempt in range(max_retries_per_model):
+            try:
+                response = client.models.generate_content(
+                    model=model_id,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_json_schema=json_schema,
+                        temperature=temperature,
+                    ),
+                )
+                if getattr(response, "parsed", None) is not None:
+                    parsed = response.parsed
+                    return parsed if isinstance(parsed, schema) else schema.model_validate(parsed)
+
+                raw_text = (response.text or "").strip()
+                if raw_text:
+                    return schema.model_validate_json(raw_text)
+                raise ValueError("Empty response returned by Gemini.")
+            except ServerError as e:
+                last_err = e
+                if _status_code(e) in (500, 502, 503, 504) or "UNAVAILABLE" in str(e):
+                    time.sleep(min(30.0, (2 ** attempt) + random.uniform(0.3, 1.5)))
+                    continue
+                raise
+            except ClientError as e:
+                last_err = e
+                code = _status_code(e)
+                if code == 429 or "RESOURCE_EXHAUSTED" in str(e):
+                    time.sleep(min(30.0, (2 ** attempt) + random.uniform(0.8, 2.5)))
+                    continue
+                if code == 404 or "NOT_FOUND" in str(e):
+                    break
+                raise
+            except Exception as e:
+                last_err = e
+                if attempt < max_retries_per_model - 1:
+                    time.sleep(1.0 + random.uniform(0.2, 0.8))
+                    continue
+                break
+
+    raise RuntimeError(f"All candidate models failed. Last error: {last_err}")
+
+
+# --- Global Multi-Source Job Ingestion ---
+def _normalize_job(
+    source: str,
+    title: str,
+    company: str,
+    url: str,
+    description: str = "",
+    location: str = "",
+    raw_email: str = "",
+    slug: str = "",
+) -> dict:
+    return {
+        "source": source,
+        "title": (title or "Unknown Role").strip(),
+        "company_name": (company or "Unknown Company").strip(),
+        "url": (url or "").strip(),
+        "description": description or "",
+        "location": (location or "").strip(),
+        "email": (raw_email or "").strip(),
+        "slug": (slug or title or "role").strip(),
+    }
+
+
+def _job_fingerprint(job: dict) -> str:
+    basis = (job.get("url") or f"{job.get('title')}|{job.get('company_name')}").lower().strip()
+    return hashlib.sha256(basis.encode("utf-8")).hexdigest()
+
+
+def load_seen_hashes() -> Set[str]:
+    for p in (SEEN_DRIVE_PATH, SEEN_LOCAL_PATH):
+        if os.path.exists(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    return set(str(x) for x in data)
+            except Exception:
+                pass
+    return set()
+
+
+def save_seen_hashes(hashes: Set[str]) -> None:
+    ordered = sorted(hashes)
+    with open(SEEN_LOCAL_PATH, "w", encoding="utf-8") as f:
+        json.dump(ordered, f, indent=2)
+    if os.path.exists(PIPELINE_DIR):
+        shutil.copy2(SEEN_LOCAL_PATH, SEEN_DRIVE_PATH)
+
+
+def fetch_arbeitnow_jobs(limit: int = 10) -> List[dict]:
+    resp = requests.get("https://www.arbeitnow.com/api/job-board-api", timeout=20)
+    resp.raise_for_status()
+    rows = resp.json().get("data", [])[:limit]
+    return [
+        _normalize_job(
+            "arbeitnow",
+            j.get("title"),
+            j.get("company_name"),
+            j.get("url"),
+            j.get("description", ""),
+            j.get("location", ""),
+            slug=j.get("slug", ""),
+        )
+        for j in rows
+    ]
+
+
+def fetch_remotive_jobs(limit: int = 10) -> List[dict]:
+    resp = requests.get(f"https://remotive.com/api/remote-jobs?limit={limit}", timeout=20)
+    resp.raise_for_status()
+    rows = resp.json().get("jobs", [])[:limit]
+    return [
+        _normalize_job(
+            "remotive",
+            j.get("title"),
+            j.get("company_name"),
+            j.get("url"),
+            j.get("description", ""),
+            j.get("candidate_required_location", ""),
+        )
+        for j in rows
+    ]
+
+
+def fetch_remoteok_jobs(limit: int = 10) -> List[dict]:
+    resp = requests.get(
+        "https://remoteok.com/api",
+        headers={"User-Agent": "Mozilla/5.0"},
+        timeout=20,
+    )
+    resp.raise_for_status()
+    rows = [x for x in resp.json() if isinstance(x, dict) and x.get("position")][:limit]
+    return [
+        _normalize_job(
+            "remoteok",
+            j.get("position"),
+            j.get("company"),
+            j.get("url") or j.get("apply_url", ""),
+            j.get("description", ""),
+            j.get("location", ""),
+            slug=j.get("slug", ""),
+        )
+        for j in rows
+    ]
+
+
+def fetch_himalayas_jobs(limit: int = 10) -> List[dict]:
+    capped = max(1, min(limit, 20))
+    resp = requests.get(f"https://himalayas.app/jobs/api?limit={capped}", timeout=20)
+    resp.raise_for_status()
+    rows = resp.json().get("jobs", [])[:capped]
+    return [
+        _normalize_job(
+            "himalayas",
+            j.get("title"),
+            j.get("companyName"),
+            j.get("applicationLink") or j.get("guid", ""),
+            j.get("description", ""),
+            ", ".join(j.get("locationRestrictions") or []),
+        )
+        for j in rows
+    ]
+
+
+def fetch_rss_jobs(feeds: List[str], per_feed: int = 10) -> List[dict]:
+    out: List[dict] = []
+    for feed_url in feeds:
+        try:
+            resp = requests.get(feed_url, timeout=20)
+            resp.raise_for_status()
+            root = ET.fromstring(resp.content)
+            for item in root.findall(".//item")[:per_feed]:
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                desc = (item.findtext("description") or "").strip()
+                out.append(_normalize_job("rss", title, "RSS Source", link, desc))
+        except Exception as e:
+            print(f"[WARN] RSS failed ({feed_url}): {e}")
+    return out
+
+
+def fetch_ats_jobs(targets: Dict[str, List[str]], per_board: int = 10) -> List[dict]:
+    out: List[dict] = []
+    for token in targets.get("greenhouse", []):
+        try:
+            resp = requests.get(
+                f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true",
+                timeout=20,
+            )
+            resp.raise_for_status()
+            for j in resp.json().get("jobs", [])[:per_board]:
+                loc = (j.get("location") or {}).get("name", "")
+                out.append(
+                    _normalize_job(
+                        f"greenhouse:{token}",
+                        j.get("title"),
+                        token,
+                        j.get("absolute_url"),
+                        j.get("content", ""),
+                        loc,
+                    )
+                )
+        except Exception as e:
+            print(f"[WARN] Greenhouse {token} failed: {e}")
+
+    for token in targets.get("lever", []):
+        try:
+            resp = requests.get(f"https://api.lever.co/v0/postings/{token}?mode=json", timeout=20)
+            resp.raise_for_status()
+            for j in resp.json()[:per_board]:
+                loc = (j.get("categories") or {}).get("location", "")
+                out.append(
+                    _normalize_job(
+                        f"lever:{token}",
+                        j.get("text"),
+                        token,
+                        j.get("hostedUrl"),
+                        j.get("descriptionPlain", ""),
+                        loc,
+                    )
+                )
+        except Exception as e:
+            print(f"[WARN] Lever {token} failed: {e}")
+
+    for token in targets.get("ashby", []):
+        try:
+            resp = requests.get(f"https://api.ashbyhq.com/posting-api/job-board/{token}", timeout=20)
+            resp.raise_for_status()
+            for j in resp.json().get("jobs", [])[:per_board]:
+                out.append(
+                    _normalize_job(
+                        f"ashby:{token}",
+                        j.get("title"),
+                        token,
+                        j.get("jobUrl"),
+                        j.get("descriptionPlain", ""),
+                        j.get("location", ""),
+                    )
+                )
+        except Exception as e:
+            print(f"[WARN] Ashby {token} failed: {e}")
+    return out
+
+
+def fetch_serpapi_jobs(query: str, limit: int = 10) -> List[dict]:
+    if not SERPAPI_KEY:
+        print("[SKIP] SERPAPI_KEY not set in Colab Secrets.")
+        return []
+    resp = requests.get(
+        "https://serpapi.com/search.json",
+        params={"engine": "google_jobs", "q": query, "api_key": SERPAPI_KEY},
+        timeout=25,
+    )
+    resp.raise_for_status()
+    rows = resp.json().get("jobs_results", [])[:limit]
+    out: List[dict] = []
+    for j in rows:
+        links = j.get("apply_options") or []
+        apply_url = (links[0].get("link") if links else "") or j.get("share_link", "")
+        out.append(
+            _normalize_job(
+                "google_jobs_serpapi",
+                j.get("title"),
+                j.get("company_name"),
+                apply_url,
+                j.get("description", ""),
+                j.get("location", ""),
+            )
+        )
+    return out
+
+
+def fetch_global_jobs(
+    per_source_limit: int = 8,
+    total_limit: int = 15,
+    seen_hashes: Optional[Set[str]] = None,
+) -> List[dict]:
+    seen = set(seen_hashes or set())
+    combined: List[dict] = []
+
+    sources = [
+        ("fetch_arbeitnow", "Arbeitnow", lambda: fetch_arbeitnow_jobs(per_source_limit)),
+        ("fetch_remotive", "Remotive", lambda: fetch_remotive_jobs(per_source_limit)),
+        ("fetch_remoteok", "RemoteOK", lambda: fetch_remoteok_jobs(per_source_limit)),
+        ("fetch_himalayas", "Himalayas", lambda: fetch_himalayas_jobs(per_source_limit)),
+        ("fetch_rss_feeds", "RSS Feeds", lambda: fetch_rss_jobs(RSS_FEEDS, per_source_limit)),
+        ("fetch_ats_boards", "ATS Boards", lambda: fetch_ats_jobs(ATS_TARGETS, per_source_limit)),
+        ("fetch_serpapi_jobs", "Google Jobs (SerpApi)", lambda: fetch_serpapi_jobs(GLOBAL_QUERY, per_source_limit)),
+    ]
+
+    for flag, label, fn in sources:
+        if not ask_permission(f"Fetch jobs from {label}", f"Per-source limit: {per_source_limit}", flag):
+            continue
+        try:
+            batch = fn()
+            print(f"-> {label}: fetched {len(batch)}")
+            for job in batch:
+                fp = _job_fingerprint(job)
+                if fp in seen:
+                    continue
+                seen.add(fp)
+                job["fingerprint"] = fp
+                combined.append(job)
+                if len(combined) >= total_limit:
+                    return combined
+        except Exception as e:
+            print(f"[WARN] {label} failed: {e}")
+
+    return combined
+
+
+def extract_employer_email(job: dict) -> str:
+    for key in ("email", "contact_email", "apply_email"):
+        val = (job.get(key) or "").strip()
+        if "@" in val:
+            return val
+    blob = f"{job.get('description', '')} {job.get('url', '')}"
+    match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", blob)
+    return match.group(0) if match else ""
+
+
+def score_job(job: dict, cv_text: str) -> JobMatch:
+    prompt = f"""
+    Compare this candidate CV against the job posting.
+    Return an honest ATS alignment score (0-100) and keyword gaps.
+
+    CANDIDATE CV:
+    {cv_text[:12000]}
+
+    SOURCE: {job.get("source")}
+    LOCATION: {job.get("location")}
+    JOB TITLE: {job.get("title")}
+    COMPANY: {job.get("company_name")}
+    DESCRIPTION:
+    {(job.get("description") or "")[:4000]}
+    """
+    return generate_structured_with_retry(prompt, JobMatch, temperature=0.2)
+
+
+def customize_cv_for_role(
+    job: dict,
+    match: JobMatch,
+    source_cv: str,
+    target_score: int = 60,
+    iteration: int = 1,
+) -> TailoredCV:
+    prompt = f"""
+    You are an ATS resume specialist. Customize the candidate's CV so it is strongly
+    aligned for the target role (aiming for ATS score >= {target_score}), while strictly
+    preserving truthfulness: do NOT invent degrees, employers, dates, or fake metrics.
+    Reframe existing academic, research, Python/PyTorch, architecture, project management,
+    and technical leadership experience using accurate terminology from the role.
+
+    ITERATION: {iteration}
+    CURRENT ATS SCORE: {match.ats_score}
+    MATCHED KEYWORDS: {match.matched_keywords}
+    MISSING KEYWORDS TO ADDRESS TRUTHFULLY: {match.missing_keywords}
+    SCORING RATIONALE: {match.rationale}
+
+    SOURCE CV:
+    {source_cv[:12000]}
+
+    TARGET JOB: {job.get("title")} at {job.get("company_name")} ({job.get("location")})
+    SOURCE: {job.get("source")}
+    URL: {job.get("url")}
+    DESCRIPTION:
+    {(job.get("description") or "")[:3500]}
+    """
+    return generate_structured_with_retry(prompt, TailoredCV, temperature=0.35)
+
+
+def _latin1_safe(text: Optional[str]) -> str:
+    return (text or "").encode("latin-1", "replace").decode("latin-1")
+
+
+def _wrap_safe(text: Optional[str], max_token_len: int = 55) -> str:
+    cleaned = _latin1_safe(text).replace("\r\n", "\n").replace("\r", "\n")
+    tokens = re.split(r"(\s+)", cleaned)
+    wrapped: List[str] = []
+    for tok in tokens:
+        if not tok or tok.isspace():
+            wrapped.append(tok)
+        elif len(tok) > max_token_len:
+            chunks = [tok[i : i + max_token_len] for i in range(0, len(tok), max_token_len)]
+            wrapped.append(" ".join(chunks))
+        else:
+            wrapped.append(tok)
+    return "".join(wrapped).strip() or "N/A"
+
+
+def build_cv_pdf(cv: TailoredCV, target_role: str, company: str, ats_score: int, out_path: str) -> str:
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_margins(left=14, top=14, right=14)
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=14)
+    usable_w = pdf.w - pdf.l_margin - pdf.r_margin
+
+    pdf.set_fill_color(24, 48, 82)
+    pdf.rect(pdf.l_margin, pdf.t_margin, usable_w, 24, style="F")
+    pdf.set_xy(pdf.l_margin + 4, pdf.t_margin + 3)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 15)
+    pdf.cell(usable_w - 8, 7, _wrap_safe(cv.candidate_name or "Ajitesh Moy Ghosh"), new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_x(pdf.l_margin + 4)
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.cell(usable_w - 8, 5, _wrap_safe(cv.headline), new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_x(pdf.l_margin + 4)
+    pdf.set_font("Helvetica", "I", 8.5)
+    meta = f"{cv.contact_line}  |  Target: {target_role} @ {company}  |  ATS: {ats_score}/100"
+    pdf.cell(usable_w - 8, 5, _wrap_safe(meta, max_token_len=90), new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_text_color(25, 25, 25)
+    pdf.set_y(pdf.t_margin + 28)
+
+    def section_header(title: str) -> None:
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.set_text_color(24, 48, 82)
+        pdf.cell(usable_w, 6.5, _wrap_safe(title.upper()), new_x="LMARGIN", new_y="NEXT")
+        y = pdf.get_y()
+        pdf.set_draw_color(24, 48, 82)
+        pdf.set_line_width(0.4)
+        pdf.line(pdf.l_margin, y, pdf.l_margin + usable_w, y)
+        pdf.ln(2)
+        pdf.set_text_color(25, 25, 25)
+
+    def body_block(text: str, size: float = 9.5, line_h: float = 5.2, indent: float = 0.0) -> None:
+        pdf.set_x(pdf.l_margin + indent)
+        pdf.set_font("Helvetica", "", size)
+        pdf.multi_cell(usable_w - indent, line_h, _wrap_safe(text))
+
+    section_header("Executive Summary")
+    body_block(cv.summary)
+    pdf.ln(2.5)
+
+    if cv.core_competencies:
+        section_header("Core Competencies")
+        body_block("  •  ".join(_wrap_safe(c) for c in cv.core_competencies), size=9.2, line_h=5.0)
+        pdf.ln(2.5)
+
+    if cv.tailored_bullets:
+        section_header("Experience & Research Highlights")
+        for bullet in cv.tailored_bullets:
+            body_block(f"• {bullet}", size=9.4, line_h=5.1, indent=2.0)
+            pdf.ln(0.8)
+        pdf.ln(1.5)
+
+    if cv.education_and_credentials:
+        section_header("Education & Credentials")
+        for item in cv.education_and_credentials:
+            body_block(f"• {item}", size=9.2, line_h=5.0, indent=2.0)
+            pdf.ln(0.6)
+        pdf.ln(1.5)
+
+    if cv.cover_note:
+        section_header("Tailored Cover Note")
+        body_block(cv.cover_note, size=9.2, line_h=5.0)
+
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    pdf.output(out_path)
+    return out_path
+
+
+def _append_notification_log(entry: dict) -> None:
+    log_path = "/content/notifications_log.json"
+    existing = []
+    if os.path.exists(log_path):
+        try:
+            with open(log_path, "r", encoding="utf-8") as f:
+                existing = json.load(f)
+        except Exception:
+            existing = []
+    existing.append(entry)
+    with open(log_path, "w", encoding="utf-8") as f:
+        json.dump(existing, f, indent=2)
+    if os.path.exists(PIPELINE_DIR):
+        shutil.copy2(log_path, os.path.join(PIPELINE_DIR, "notifications_log.json"))
+
+
+def _send_via_ssl_465(msg: EmailMessage) -> None:
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=25) as server:
+        server.login(GMAIL_SENDER, GMAIL_APP_PASSWORD)
+        server.send_message(msg)
+
+
+def _send_via_starttls_587(msg: EmailMessage) -> None:
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=25) as server:
+        server.ehlo()
+        server.starttls()
+        server.ehlo()
+        server.login(GMAIL_SENDER, GMAIL_APP_PASSWORD)
+        server.send_message(msg)
+
+
+def send_email(
+    recipient: str,
+    subject: str,
+    body: str,
+    attachment_path: Optional[str] = None,
+    fallback_flag: str = "log_email_fallback",
+) -> bool:
+    if not recipient:
+        print(f"[SKIP EMAIL] No recipient email provided for: {subject}")
+        return False
+    if not (GMAIL_SENDER and GMAIL_APP_PASSWORD):
+        print(f"[SKIP EMAIL] Missing Gmail/App Password config for: {subject}")
+        return False
+
+    msg = EmailMessage()
+    msg["From"] = GMAIL_SENDER
+    msg["To"] = recipient
+    msg["Subject"] = subject
+    msg.set_content(body)
+
+    if attachment_path and os.path.exists(attachment_path):
+        with open(attachment_path, "rb") as f:
+            msg.add_attachment(
+                f.read(),
+                maintype="application",
+                subtype="pdf",
+                filename=os.path.basename(attachment_path),
+            )
+
+    attempts = [
+        ("ssl_465", lambda: _send_via_ssl_465(msg)),
+        ("starttls_587", lambda: _send_via_starttls_587(msg)),
+    ]
+
+    last_err: Optional[Exception] = None
+    for mode, sender_fn in attempts:
+        for retry in range(2):
+            try:
+                sender_fn()
+                print(f"[EMAIL SENT via {mode} -> {recipient}] {subject}")
+                return True
+            except smtplib.SMTPAuthenticationError as e:
+                print(f"[SMTP AUTH FAILED] Check GMAIL_SENDER & 16-char App Password: {e}")
+                last_err = e
+                break
+            except (smtplib.SMTPServerDisconnected, smtplib.SMTPException, OSError) as e:
+                last_err = e
+                print(f"[SMTP WARN {mode} retry {retry+1}] {e}")
+                time.sleep(1.5 * (retry + 1))
+
+    if ask_permission(
+        "Log email to fallback JSON queue after SMTP error",
+        f"To: {recipient}\nSubject: {subject}\nError: {last_err}",
+        fallback_flag,
+    ):
+        _append_notification_log(
+            {
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "to": recipient,
+                "subject": subject,
+                "attachment_path": attachment_path,
+                "error": str(last_err),
+                "body": body,
+            }
+        )
+        print("[FALLBACK LOGGED] Saved to notifications_log.json")
+    return False
+
+
+def _slug(value: Optional[str]) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", (value or "role").strip()).strip("_")
+    return cleaned[:40] or "role"
+
+
+# --- Batch Execution ---
+PER_SOURCE_LIMIT = 8
+TOTAL_BATCH_LIMIT = 15
+TARGET_ATS_SCORE = 60
+MAX_CUSTOMIZE_ITERS = 3
+
+seen_hashes = (
+    load_seen_hashes()
+    if ask_permission("Load seen job fingerprints", f"{SEEN_DRIVE_PATH}, {SEEN_LOCAL_PATH}", "load_seen_jobs")
+    else set()
+)
+
+jobs = fetch_global_jobs(
+    per_source_limit=PER_SOURCE_LIMIT,
+    total_limit=TOTAL_BATCH_LIMIT,
+    seen_hashes=seen_hashes,
+)
+print(f"\nTotal unique jobs in batch: {len(jobs)}")
+
+queue_file = "/content/approval_queue.json"
+queue = []
+generated_pdfs = []
+
+for i, job in enumerate(jobs):
+    source = job.get("source", "unknown")
+    title = job.get("title", "Unknown Role")
+    company = job.get("company_name", "Unknown Company")
+    url = job.get("url", "")
+    employer_email = extract_employer_email(job)
+
+    if not ask_permission(f"Score master_cv.txt for job #{i}", f"[{source}] {title} @ {company}", "score_jobs"):
+        continue
+    try:
+        initial_match = score_job(job, MASTER_CV)
+    except Exception as e:
+        print(f"[SKIP JOB {i}] Scoring failed: {e}")
+        continue
+
+    current_match = initial_match
+    active_cv_text = MASTER_CV
+    tailored: Optional[TailoredCV] = None
+    was_customized = False
+
+    print(f"-> [{source}] Initial ATS Score: {current_match.ats_score} (target >= {TARGET_ATS_SCORE})")
+
+    if current_match.ats_score < TARGET_ATS_SCORE:
+        if not ask_permission(
+            f"Customize master_cv.txt for job #{i} (ATS {current_match.ats_score} < {TARGET_ATS_SCORE})",
+            f"Role: {title} @ {company}\nMax iterations: {MAX_CUSTOMIZE_ITERS}",
+            "customize_cv_below_60",
+        ):
+            continue
+
+        for it in range(1, MAX_CUSTOMIZE_ITERS + 1):
+            try:
+                tailored = customize_cv_for_role(
+                    job=job,
+                    match=current_match,
+                    source_cv=active_cv_text,
+                    target_score=TARGET_ATS_SCORE,
+                    iteration=it,
+                )
+                was_customized = True
+                active_cv_text = tailored.customized_cv_text or (
+                    f"{tailored.headline}\n{tailored.summary}\n"
+                    + "\n".join(tailored.tailored_bullets)
+                )
+            except Exception as e:
+                print(f"[WARN JOB {i}] Customization iter {it} failed: {e}")
+                break
+
+            if not ask_permission(
+                f"Rescore customized CV (iter {it}) for job #{i}",
+                f"Role: {title} @ {company}",
+                "rescore_customized_cv",
+            ):
+                break
+
+            try:
+                current_match = score_job(job, active_cv_text)
+                print(f"-> Rescored ATS (iter {it}): {current_match.ats_score}")
+                if current_match.ats_score >= TARGET_ATS_SCORE:
+                    break
+            except Exception as e:
+                print(f"[WARN JOB {i}] Rescore iter {it} failed: {e}")
+                break
+
+    if tailored is None:
+        tailored = customize_cv_for_role(
+            job=job,
+            match=current_match,
+            source_cv=active_cv_text,
+            target_score=TARGET_ATS_SCORE,
+            iteration=1,
+        )
+
+    slug = _slug(job.get("slug") or title)
+    pdf_path = f"/content/cv_{i}_{slug}_ats{current_match.ats_score}.pdf"
+
+    if not ask_permission(
+        f"Export professionally formatted PDF for job #{i}",
+        f"Output: {pdf_path}\nATS Score: {current_match.ats_score}",
+        "export_pdf",
+    ):
+        continue
+
+    build_cv_pdf(
+        cv=tailored,
+        target_role=title,
+        company=company,
+        ats_score=current_match.ats_score,
+        out_path=pdf_path,
+    )
+    generated_pdfs.append(pdf_path)
+    print(f"-> Generated PDF: {pdf_path}")
+
+    custom_txt_path = pdf_path.replace(".pdf", ".txt")
+    with open(custom_txt_path, "w", encoding="utf-8") as f:
+        f.write(active_cv_text.strip() + "\n")
+
+    if job.get("fingerprint"):
+        seen_hashes.add(job["fingerprint"])
+
+    record = {
+        "id": i,
+        "source": source,
+        "location": job.get("location", ""),
+        "title": title,
+        "company": company,
+        "url": url,
+        "employer_email": employer_email,
+        "initial_ats_score": initial_match.ats_score,
+        "ats_score": current_match.ats_score,
+        "customized_from_master_cv": was_customized,
+        "matched_keywords": current_match.matched_keywords,
+        "missing_keywords": current_match.missing_keywords,
+        "approved_for_employer_send": False,
+        "status": "READY_FOR_EMPLOYER_EMAIL" if employer_email else "PENDING_EMPLOYER_EMAIL",
+        "pdf_path": pdf_path,
+        "customized_cv_txt_path": custom_txt_path,
+        "cover_note": tailored.cover_note,
+    }
+    queue.append(record)
+
+    if ask_permission(
+        f"Send review/approval email to yourself for job #{i}",
+        f"To: {APPROVAL_EMAIL}\nEmployer Email: {employer_email or '(none found in posting)'}\nPDF: {pdf_path}",
+        "send_approval_email",
+    ):
+        send_email(
+            recipient=APPROVAL_EMAIL,
+            subject=f"[READY TO SEND] {title} @ {company} (ATS {current_match.ats_score})",
+            body=(
+                f"Source: {source}\nLocation: {job.get('location', '')}\n"
+                f"Role: {title}\nCompany: {company}\nApply URL: {url}\n"
+                f"Employer Email: {employer_email or 'NOT FOUND - add manually in approval_queue.json'}\n"
+                f"Initial ATS: {initial_match.ats_score} -> Final ATS: {current_match.ats_score}\n"
+                f"Customized from master_cv.txt: {was_customized}\n\n"
+                f"Cover Note:\n{tailored.cover_note}"
+            ),
+            attachment_path=pdf_path,
+        )
+
+    if employer_email and ask_permission(
+        f"Send customized CV PDF directly to employer for job #{i}",
+        f"To Employer: {employer_email}\nAttachment: {pdf_path}",
+        "send_employer_email",
+    ):
+        sent = send_email(
+            recipient=employer_email,
+            subject=f"Application: {title} — Ajitesh Moy Ghosh",
+            body=(
+                f"Dear Hiring Team,\n\n"
+                f"Please find my tailored CV attached for the {title} role at {company}.\n\n"
+                f"{tailored.cover_note}\n\n"
+                f"Best regards,\nAjitesh Moy Ghosh"
+            ),
+            attachment_path=pdf_path,
+        )
+        if sent:
+            record["approved_for_employer_send"] = True
+            record["status"] = "SENT_TO_EMPLOYER"
+
+    time.sleep(1.5)
+
+if ask_permission("Save approval_queue.json", f"{queue_file} ({len(queue)} items)", "save_queue"):
+    with open(queue_file, "w", encoding="utf-8") as f:
+        json.dump(queue, f, indent=2)
+
+if ask_permission("Save seen_urls.json deduplication index", f"{len(seen_hashes)} hashes", "save_seen_jobs"):
+    save_seen_hashes(seen_hashes)
+
+if ask_permission("Sync queue, customized CVs & PDFs to Google Drive", PIPELINE_DIR, "sync_drive") and os.path.exists(PIPELINE_DIR):
+    if os.path.exists(queue_file):
+        shutil.copy2(queue_file, os.path.join(PIPELINE_DIR, "approval_queue.json"))
+    for p in generated_pdfs:
+        if os.path.exists(p):
+            shutil.copy2(p, os.path.join(PIPELINE_DIR, os.path.basename(p)))
+            txt_p = p.replace(".pdf", ".txt")
+            if os.path.exists(txt_p):
+                shutil.copy2(txt_p, os.path.join(PIPELINE_DIR, os.path.basename(txt_p)))
+    print("Synced to Drive:", PIPELINE_DIR)
 
 
 # import hashlib
