@@ -2422,6 +2422,55 @@ if __name__ == "__main__":
         route_files=True,
     )
 
+def export_jobs_pdf(root_dir: Optional[str] = None, output_path: str = "job_pipeline_report.pdf") -> Optional[str]:
+    if not ask_permission("Export JSON jobs to PDF", output_path, "export_jobs_pdf"):
+        return None
+    try:
+        from fpdf import FPDF
+    except ImportError:
+        print("[SKIP] fpdf2 not installed; skipping PDF export.")
+        return None
+
+    base = root_dir or _get_storage_root()
+    ledger_path = os.path.join(base, EXTRACTED_LEDGER_NAME)
+    records: List[dict] = []
+    if os.path.isfile(ledger_path):
+        with open(ledger_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        records.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        continue
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.set_font("helvetica", "B", 15)
+    pdf.cell(0, 10, "Automated Job Pipeline - Digest", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("helvetica", size=10)
+    pdf.cell(0, 6, f"Total ledger records: {len(records)}", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+
+    for idx, job in enumerate(records, start=1):
+        title = re.sub(r"\s+", " ", str(job.get("title", "Unknown Role"))).encode("latin-1", "replace").decode("latin-1")
+        company = re.sub(r"\s+", " ", str(job.get("company_name", "Unknown Company"))).encode("latin-1", "replace").decode("latin-1")
+        meta = f"{job.get('source', '')} | {job.get('extraction_status', '')} | {job.get('country', '')}/{job.get('state', '')} | {job.get('job_category', '')}"
+        url = str(job.get("url", ""))
+
+        pdf.set_font("helvetica", "B", 10)
+        pdf.multi_cell(0, 5, f"{idx}. {title} - {company}")
+        pdf.set_font("helvetica", size=9)
+        pdf.multi_cell(0, 5, meta.encode("latin-1", "replace").decode("latin-1"))
+        if url:
+            pdf.multi_cell(0, 5, f"URL: {url}".encode("latin-1", "replace").decode("latin-1"))
+        pdf.ln(2)
+
+    pdf.output(output_path)
+    print(f"[DONE] Wrote PDF report to {output_path}")
+    return output_path
+
     updated_hashes = seen_hashes.union(
         {j["fingerprint"] for j in results if isinstance(j, dict) and j.get("fingerprint")}
     )
@@ -2429,4 +2478,7 @@ if __name__ == "__main__":
         json.dump(sorted(updated_hashes), f, indent=2)
 
     print(f"\n[DONE] Saved {len(results)} new jobs into {ORGANIZED_JOBS_ROOT}")
+
+
+
 
